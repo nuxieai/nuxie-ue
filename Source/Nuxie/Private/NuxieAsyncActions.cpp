@@ -156,24 +156,47 @@ void UNuxieCheckFeatureAsyncAction::Activate() {
   }));
 }
 
-UNuxieConsumeFeatureAsyncAction* UNuxieConsumeFeatureAsyncAction::ConsumeFeature(UObject* WorldContextObject, const FString& FeatureId, const FNuxieFeatureCommand& Command) {
-  auto* Action = NewObject<UNuxieConsumeFeatureAsyncAction>();
+UNuxieSpendFeatureAsyncAction* UNuxieSpendFeatureAsyncAction::SpendFeature(UObject* WorldContextObject, const FString& FeatureId, const FNuxieSpendCommand& Command) {
+  auto* Action = NewObject<UNuxieSpendFeatureAsyncAction>();
   Action->Context = WorldContextObject;
   Action->FeatureId = FeatureId;
   Action->Command = Command;
   return Action;
 }
-void UNuxieConsumeFeatureAsyncAction::Activate() {
+void UNuxieSpendFeatureAsyncAction::Activate() {
   if (bActivated) return;
   bActivated = true;
   auto* Client = Resolve(Context);
-  TWeakObjectPtr<UNuxieConsumeFeatureAsyncAction> Weak(this);
+  TWeakObjectPtr<UNuxieSpendFeatureAsyncAction> Weak(this);
   if (!Client) {
     FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
-  Client->ConsumeFeature(FeatureId, Command, FNuxieConsumeCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieUsageReceipt>& Result) {
+  Client->SpendFeature(FeatureId, Command, FNuxieSpendCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieSpendResult>& Result) {
+    if (!Weak.IsValid()) return;
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
+    else Weak->Failure.Broadcast(Result.GetError());
+    Weak->SetReadyToDestroy();
+  }));
+}
+
+UNuxieRefreshFeaturesAsyncAction* UNuxieRefreshFeaturesAsyncAction::RefreshFeatures(UObject* WorldContextObject) {
+  auto* Action = NewObject<UNuxieRefreshFeaturesAsyncAction>();
+  Action->Context = WorldContextObject;
+  return Action;
+}
+void UNuxieRefreshFeaturesAsyncAction::Activate() {
+  if (bActivated) return;
+  bActivated = true;
+  auto* Client = Resolve(Context);
+  TWeakObjectPtr<UNuxieRefreshFeaturesAsyncAction> Weak(this);
+  if (!Client) {
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    return;
+  }
+  RegisterWithGameInstance(Client->GetGameInstance());
+  Client->RefreshFeatures(FNuxieRefreshFeaturesCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieFeatureCollection>& Result) {
     if (!Weak.IsValid()) return;
     if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
     else Weak->Failure.Broadcast(Result.GetError());
@@ -229,25 +252,25 @@ void UNuxieDismissAsyncAction::Activate() {
   }));
 }
 
-UNuxieSetLocaleAsyncAction* UNuxieSetLocaleAsyncAction::SetLocale(UObject* WorldContextObject, const FString& Locale) {
-  auto* Action = NewObject<UNuxieSetLocaleAsyncAction>();
+UNuxieNavigateAsyncAction* UNuxieNavigateAsyncAction::Navigate(UObject* WorldContextObject, const FString& Url) {
+  auto* Action = NewObject<UNuxieNavigateAsyncAction>();
   Action->Context = WorldContextObject;
-  Action->Locale = Locale;
+  Action->Url = Url;
   return Action;
 }
-void UNuxieSetLocaleAsyncAction::Activate() {
+void UNuxieNavigateAsyncAction::Activate() {
   if (bActivated) return;
   bActivated = true;
   auto* Client = Resolve(Context);
-  TWeakObjectPtr<UNuxieSetLocaleAsyncAction> Weak(this);
+  TWeakObjectPtr<UNuxieNavigateAsyncAction> Weak(this);
   if (!Client) {
     FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
-  Client->SetLocale(Locale, FNuxieCompletion::CreateLambda([Weak](const FNuxieResult& Result) {
+  Client->Navigate(Url, FNuxieNavigateCompletion::CreateLambda([Weak](const TNuxieResult<bool>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast();
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
     else Weak->Failure.Broadcast(Result.GetError());
     Weak->SetReadyToDestroy();
   }));

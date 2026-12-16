@@ -342,7 +342,7 @@
     "@@rules_kotlin+//src/main/starlark/core/repositories:bzlmod_setup.bzl%rules_kotlin_extensions": {
       "general": {
         "bzlTransitiveDigest": "1eDDuTFD39r/W+K8QY/4BN9y/SvxQjD9Z0bTSo8NWTM=",
-        "usagesDigest": "UUO9jY2rgKq6HQrxKwYKVnO8+Ayr6WPRZv9GV1qVMN8=",
+        "usagesDigest": "JmTXlWo1ZKoH4SmPfyRdRvg4jH5orvVv5EOiZfhDDts=",
         "recordedInputs": [
           "REPO_MAPPING:rules_kotlin+,bazel_tools bazel_tools"
         ],

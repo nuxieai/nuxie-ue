@@ -167,7 +167,6 @@ bool SaveLabSave(USaveGame* Save) {
 void UNuxieLabPresentation::Initialize(FSubsystemCollectionBase& Collection) {
   Super::Initialize(Collection); Collection.InitializeDependency<UNuxieSubsystem>();
   Client = GetGameInstance()->GetSubsystem<UNuxieSubsystem>();
-  Client->OnActivity.AddDynamic(this, &UNuxieLabPresentation::Activity);
   Client->OnIdentityChanged.AddDynamic(this, &UNuxieLabPresentation::Identity);
   Client->OnStatusChanged.AddDynamic(this, &UNuxieLabPresentation::Status);
   MapLoaded = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UNuxieLabPresentation::ApplyPause);
@@ -177,37 +176,24 @@ void UNuxieLabPresentation::RestorePause() {
   bOwnsPause = false; PausedWorld.Reset();
 }
 void UNuxieLabPresentation::ApplyPause(UWorld* World) {
-  if (!World || World->GetGameInstance() != GetGameInstance() || ActiveExperiences.IsEmpty() || PausedWorld.Get() == World) return;
+  if (!World || World->GetGameInstance() != GetGameInstance() || !bPresenting || PausedWorld.Get() == World) return;
   RestorePause(); PausedWorld = World;
   // Preserve a pause that belonged to the game before the native screen appeared.
   if (!UGameplayStatics::IsGamePaused(World)) bOwnsPause = UGameplayStatics::SetGamePaused(World, true);
 }
-void UNuxieLabPresentation::Activity(const FNuxieActivity& Value) {
-  // A completed Journey can retire its screen without a user-dismissal fact.
-  if (Value.Name != TEXT("experience_shown") && Value.Name != TEXT("experience_dismissed") &&
-      Value.Name != TEXT("experience_errored") && Value.Name != TEXT("journey_completed")) return;
-  if (SeenActivities.Contains(Value.Id)) return;
-  SeenActivities.Add(Value.Id); if (SeenActivities.Num() > 256) SeenActivities.RemoveAt(0);
-  const auto* Experience = Value.Properties.Find(TEXT("experience_id"));
-  if (!Experience || Experience->Kind != ENuxieScalarKind::String || Experience->String.IsEmpty()) return;
-  // Native activity exposes an Experience reference, not a presentation-instance ID.
-  FString Key;
-  for (const TCHAR* Name : {TEXT("experience_id"), TEXT("experience_version"), TEXT("journey_id")}) {
-    const auto* Field = Value.Properties.Find(Name);
-    const FString Text = Field && Field->Kind == ENuxieScalarKind::String ? Field->String : FString();
-    Key += FString::Printf(TEXT("%d:%s"), Text.Len(), *Text);
-  }
-  if (Value.Name == TEXT("experience_shown")) { ActiveExperiences.Add(Key); ApplyPause(GetWorld()); }
-  else { ActiveExperiences.Remove(Key); if (ActiveExperiences.IsEmpty()) RestorePause(); }
+void UNuxieLabPresentation::SetPresenting(bool bInPresenting) {
+  bPresenting = bInPresenting;
+  if (bPresenting) ApplyPause(GetWorld());
+  else RestorePause();
 }
-void UNuxieLabPresentation::Identity(const FNuxieIdentity&) { ActiveExperiences.Reset(); RestorePause(); }
+void UNuxieLabPresentation::Identity(const FNuxieIdentity&) { bPresenting = false; RestorePause(); }
 void UNuxieLabPresentation::Status(const FNuxieStatus& Value) {
-  if (Value.Kind == ENuxieStatusKind::ShuttingDown || Value.Kind == ENuxieStatusKind::Unconfigured) { ActiveExperiences.Reset(); RestorePause(); }
+  if (Value.Kind == ENuxieStatusKind::ShuttingDown || Value.Kind == ENuxieStatusKind::Unconfigured) { bPresenting = false; RestorePause(); }
 }
 void UNuxieLabPresentation::Deinitialize() {
-  Client->OnActivity.RemoveAll(this); Client->OnStatusChanged.RemoveAll(this); Client->OnIdentityChanged.RemoveAll(this);
+  Client->OnStatusChanged.RemoveAll(this); Client->OnIdentityChanged.RemoveAll(this);
   FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(MapLoaded);
-  ActiveExperiences.Reset(); RestorePause(); Super::Deinitialize();
+  bPresenting = false; RestorePause(); Super::Deinitialize();
 }
 void UNuxieLabBilling::BeginPurchase_Implementation(UNuxiePurchaseRequest* Request) {
   if (Purchase && Purchase->IsPending()) { Request->TryComplete(ENuxiePurchaseOutcome::Failed, TEXT("The Lab already has a checkout.")); return; }
@@ -283,7 +269,7 @@ TSharedRef<SWidget> UNuxieLabWidget::RebuildWidget() {
   PublicKey = Input(TEXT("Android public key"), Options.AndroidPublicKey);
 #endif
   Customer = Input(TEXT("Development customer ID"), TEXT("unreal-lab"));
-  Feature = Input(TEXT("Metered feature ID"), TEXT("energy")); Entity = Input(TEXT("Entity ID (optional)"), TEXT("character-a")); ComparisonEntity = Input(TEXT("Unchanged comparison entity"), TEXT("character-b")); Event = Input(TEXT("Published trigger event"), TEXT("shop_opened"));
+  Feature = Input(TEXT("Metered feature ID"), TEXT("energy")); Event = Input(TEXT("Published trigger event"), TEXT("shop_opened"));
   Output = WidgetTree->ConstructWidget<UTextBlock>(); Output->SetAutoWrapText(true); Output->SetColorAndOpacity(Foreground);
   Save = Cast<UNuxieLabSave>(LoadLabSave());
   if (!Save) Save = NewObject<UNuxieLabSave>();
@@ -302,29 +288,26 @@ TSharedRef<SWidget> UNuxieLabWidget::RebuildWidget() {
   Button(TEXT("Cancel external checkout"), [this]() { Log(GetGameInstance()->GetSubsystem<UNuxieLabBilling>()->CancelPurchase() ? TEXT("Cancellation submitted once.") : TEXT("No active purchase, expired request, or duplicate completion.")); });
   Button(TEXT("Fail external restore"), [this]() { Log(GetGameInstance()->GetSubsystem<UNuxieLabBilling>()->FailRestore() ? TEXT("Restore failure submitted once.") : TEXT("No active restore, expired request, or duplicate completion.")); });
   Button(TEXT("Identify customer"), [this]() { Client->Identify(Customer->GetText().ToString(), FNuxieIdentityOptions(), Completion(TEXT("Identify"))); });
-  Button(TEXT("Query entity remotely"), [this]() { FNuxieFeatureQuery Query; Query.EntityId = Entity->GetText().ToString(); Query.Policy = ENuxieFeaturePolicy::Remote; Client->CheckFeature(Feature->GetText().ToString(), Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this](const TNuxieResult<FNuxieFeatureAccess>& Result) { if (!Result.IsSuccess()) { Log(Result.GetError().Message); return; } const auto& Access = Result.GetValue(); Log(FString::Printf(TEXT("Allowed: %s · unlimited: %s · balance: %s"), Access.bAllowed ? TEXT("yes") : TEXT("no"), Access.bUnlimited ? TEXT("yes") : TEXT("no"), Access.bHasBalance ? *FString::SanitizeFloat(Access.Balance) : TEXT("absent"))); })); });
-  Button(TEXT("Spend one / retry saved operation"), [this]() { Consume(); });
-  Button(TEXT("Start a new operation"), [this]() { if (!Save->Command.OperationId.IsEmpty() && !Save->Resolved.Contains(Save->Command.OperationId)) { Log(TEXT("Resolve the saved operation before starting another.")); return; } Save->Command.OperationId.Reset(); if (!SaveLabSave(Save)) Log(TEXT("Could not save.")); else Log(TEXT("Next spend will save a new operation.")); });
+  Button(TEXT("Query feature remotely"), [this]() { FNuxieFeatureQuery Query; Query.bRefresh = true; Client->CheckFeature(Feature->GetText().ToString(), Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this](const TNuxieResult<FNuxieFeatureAccess>& Result) { if (!Result.IsSuccess()) { Log(Result.GetError().Message); return; } const auto& Access = Result.GetValue(); Log(FString::Printf(TEXT("Allowed: %s · unlimited: %s · balance: %s"), Access.bAllowed ? TEXT("yes") : TEXT("no"), Access.bUnlimited ? TEXT("yes") : TEXT("no"), Access.bHasBalance ? *FString::Printf(TEXT("%lld"), Access.Balance) : TEXT("absent"))); })); });
+  Button(TEXT("Refresh all features"), [this]() { Client->RefreshFeatures(FNuxieRefreshFeaturesCompletion::CreateWeakLambda(this, [this](const TNuxieResult<FNuxieFeatureCollection>& Result) { if (!Result.IsSuccess()) { Log(Result.GetError().Message); return; } Log(FString::Printf(TEXT("Refreshed %d features."), Result.GetValue().All.Num())); })); });
+  Button(TEXT("Spend one / retry saved operation"), [this]() { Spend(); });
+  Button(TEXT("Start a new operation"), [this]() { if (!Save->Command.Operation.IsEmpty() && !Save->Resolved.Contains(Save->Command.Operation)) { Log(TEXT("Resolve the saved operation before starting another.")); return; } Save->Command.Operation.Reset(); if (!SaveLabSave(Save)) Log(TEXT("Could not save.")); else Log(TEXT("Next spend will save a new operation.")); });
   Button(TEXT("Validate debit and replay"), [this]() { Validate(); });
   Button(TEXT("Trigger published Experience"), [this]() { Client->Trigger(Event->GetText().ToString(), FNuxieProperties(), Completion(TEXT("Trigger accepted"))); });
   Button(TEXT("Dismiss Experience"), [this]() { Client->Dismiss(Completion(TEXT("Dismiss"))); });
-  Button(TEXT("Use French locale"), [this]() { Client->SetLocale(TEXT("fr"), Completion(TEXT("Locale fr"))); });
-  Button(TEXT("Restore device locale"), [this]() { Client->SetLocale(TEXT(""), Completion(TEXT("Device locale"))); });
   Button(TEXT("Reset to a new anonymous customer"), [this]() { Client->Reset(Completion(TEXT("Reset"))); });
   Button(TEXT("Travel to other map"), [this]() { UGameplayStatics::OpenLevel(this, FName(GetWorld()->GetMapName().Contains(TEXT("Second")) ? TEXT("Lab") : TEXT("LabSecond"))); });
   Button(TEXT("Shutdown"), [this]() { Client->Shutdown(Completion(TEXT("Shutdown"))); });
   Panel->AddChildToVerticalBox(Output)->SetPadding(FMargin(0, 18));
   if (!Client) return Super::RebuildWidget();
-  Client->OnFeaturesChanged.RemoveAll(this); Client->OnActivity.RemoveAll(this); Client->OnAppAction.RemoveAll(this);
+  Client->OnFeaturesChanged.RemoveAll(this); Client->OnAppAction.RemoveAll(this);
   Client->OnFeaturesChanged.AddDynamic(this, &UNuxieLabWidget::FeaturesChanged);
-  Client->OnActivity.AddDynamic(this, &UNuxieLabWidget::Activity);
   Client->OnAppAction.AddDynamic(this, &UNuxieLabWidget::AppAction);
   FeaturesChanged(Client->GetFeatureSnapshot());
   return Super::RebuildWidget();
 }
-void UNuxieLabWidget::NativeDestruct() { if (Client) { Client->OnFeaturesChanged.RemoveAll(this); Client->OnActivity.RemoveAll(this); Client->OnAppAction.RemoveAll(this); } Super::NativeDestruct(); }
+void UNuxieLabWidget::NativeDestruct() { if (Client) { Client->OnFeaturesChanged.RemoveAll(this); Client->OnAppAction.RemoveAll(this); } Super::NativeDestruct(); }
 void UNuxieLabWidget::FeaturesChanged(const FNuxieFeatureSnapshot& Snapshot) { Log(FString::Printf(TEXT("%s · customer %s · generation %s · revision %s"), *StaticEnum<ENuxieFeatureStateKind>()->GetNameStringByValue(static_cast<int64>(Snapshot.Kind)), *Snapshot.CustomerId, *Snapshot.IdentityGeneration, *Snapshot.Revision)); }
-void UNuxieLabWidget::Activity(const FNuxieActivity& Value) { Log(TEXT("Activity: ") + Value.Name); }
 void UNuxieLabWidget::AppAction(const FNuxieAppAction& Value) {
   Log(TEXT("App action: ") + Value.Name + TEXT(" · ") + FString::Printf(TEXT("%d typed payload values"), Value.Payload.Num()));
 #if !UE_BUILD_SHIPPING
@@ -343,7 +326,7 @@ void UNuxieLabWidget::AppAction(const FNuxieAppAction& Value) {
   }
   bool bTravel = false;
   if (Settings && Settings->TryGetBoolField(TEXT("travelOnAppAction"), bTravel) && bTravel && Value.Name == TEXT("unreal_qa_action")) {
-    if (!GetGameInstance()->GetSubsystem<UNuxieLabPresentation>()->IsPresenting()) { Log(TEXT("Presentation travel FAILED: no active Experience.")); return; }
+    GetGameInstance()->GetSubsystem<UNuxieLabPresentation>()->SetPresenting(true);
     Settings->SetBoolField(TEXT("travelOnAppAction"), false);
     Settings->SetBoolField(TEXT("resumePresentationTravel"), true);
     FJsonSerializer::Serialize(Settings.ToSharedRef(), TJsonWriterFactory<>::Create(&Json));
@@ -353,28 +336,28 @@ void UNuxieLabWidget::AppAction(const FNuxieAppAction& Value) {
   }
 #endif
 }
-void UNuxieLabWidget::Consume() {
-  if (Save->Command.OperationId.IsEmpty()) {
+void UNuxieLabWidget::Spend() {
+  if (Save->Command.Operation.IsEmpty()) {
     Save->Customer = Client->GetFeatureSnapshot().CustomerId;
     if (Save->Customer.IsEmpty()) { Log(TEXT("Wait for customer identity before saving an action.")); return; }
-    Save->Feature = Feature->GetText().ToString(); Save->Command.EntityId = Entity->GetText().ToString(); Save->Command.Quantity = 1; Save->Command.OperationId = FGuid::NewGuid().ToString();
-    if (!SaveLabSave(Save)) { Save->Command.OperationId.Reset(); Log(TEXT("Save failed; no consumption was sent.")); return; }
+    Save->Feature = Feature->GetText().ToString(); Save->Command.Amount = 1; Save->Command.Operation = FGuid::NewGuid().ToString();
+    if (!SaveLabSave(Save)) { Save->Command.Operation.Reset(); Log(TEXT("Save failed; no spend was sent.")); return; }
   }
   if (Save->Customer != Client->GetFeatureSnapshot().CustomerId) { Log(TEXT("The saved operation belongs to another customer. Reidentify that customer before retrying.")); return; }
   bOperationPending = true;
-  Client->ConsumeFeature(Save->Feature, Save->Command, FNuxieConsumeCompletion::CreateWeakLambda(this, [this](const TNuxieResult<FNuxieUsageReceipt>& Result) {
+  Client->SpendFeature(Save->Feature, Save->Command, FNuxieSpendCompletion::CreateWeakLambda(this, [this](const TNuxieResult<FNuxieSpendResult>& Result) {
     bOperationPending = false;
     if (!Result.IsSuccess()) { Log(TEXT("Pending operation retained: ") + Result.GetError().Message); return; }
-    const auto& Receipt = Result.GetValue();
-    if (Receipt.CustomerId != Save->Customer || Receipt.OperationId != Save->Command.OperationId) { Log(TEXT("Receipt ownership mismatch.")); return; }
-    if (Receipt.bAccepted && !Save->Applied.Contains(Receipt.OperationId)) {
-      Save->Applied.Add(Receipt.OperationId);
-      Save->Resolved.AddUnique(Receipt.OperationId);
-      if (!SaveLabSave(Save)) { Save->Applied.Remove(Receipt.OperationId); Save->Resolved.Remove(Receipt.OperationId); Log(TEXT("Could not persist gameplay application; retry the same operation.")); return; }
+    const auto& Spend = Result.GetValue();
+    if (Spend.Operation != Save->Command.Operation) { Log(TEXT("Spend operation mismatch.")); return; }
+    if (Spend.bSpent && !Save->Applied.Contains(Spend.Operation)) {
+      Save->Applied.Add(Spend.Operation);
+      Save->Resolved.AddUnique(Spend.Operation);
+      if (!SaveLabSave(Save)) { Save->Applied.Remove(Spend.Operation); Save->Resolved.Remove(Spend.Operation); Log(TEXT("Could not persist gameplay application; retry the same operation.")); return; }
       // The saved Applied set is this Lab's gameplay effect: one earned action per accepted operation.
     }
-    if (!Receipt.bAccepted) { Save->Resolved.AddUnique(Receipt.OperationId); if (!SaveLabSave(Save)) { Save->Resolved.Remove(Receipt.OperationId); Log(TEXT("Could not persist the denied outcome; retry the saved operation.")); return; } }
-    Log(FString::Printf(TEXT("%s · replay %s · applied actions %d · operation %s"), *Receipt.Code, Receipt.bIdempotentReplay ? TEXT("yes") : TEXT("no"), Save->Applied.Num(), *Receipt.OperationId));
+    if (!Spend.bSpent) { Save->Resolved.AddUnique(Spend.Operation); if (!SaveLabSave(Save)) { Save->Resolved.Remove(Spend.Operation); Log(TEXT("Could not persist the denied outcome; retry the saved operation.")); return; } }
+    Log(FString::Printf(TEXT("%s · balance %lld · applied actions %d · operation %s"), Spend.bSpent ? TEXT("spent") : (Spend.bHasReason ? *Spend.Reason : TEXT("denied")), Spend.Balance, Save->Applied.Num(), *Spend.Operation));
   }));
 }
 void UNuxieLabWidget::ValidationFinished(bool bPassed, const FString& Message) {
@@ -385,9 +368,7 @@ void UNuxieLabWidget::ValidationFinished(bool bPassed, const FString& Message) {
   Report->SetStringField(TEXT("timestamp"), FDateTime::UtcNow().ToIso8601());
   Report->SetStringField(TEXT("customerId"), Save->Customer);
   Report->SetStringField(TEXT("featureId"), Save->Feature);
-  Report->SetStringField(TEXT("entityId"), Save->Command.EntityId);
-  Report->SetStringField(TEXT("comparisonEntityId"), ComparisonEntity->GetText().ToString());
-  Report->SetStringField(TEXT("operationId"), Save->Command.OperationId);
+  Report->SetStringField(TEXT("operation"), Save->Command.Operation);
   FString Json;
   FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&Json));
   const FString Directory = LabDirectory();
@@ -396,52 +377,39 @@ void UNuxieLabWidget::ValidationFinished(bool bPassed, const FString& Message) {
   Log((bPassed ? TEXT("PASS: ") : TEXT("FAIL: ")) + Message + (bSaved ? (FString(TEXT(" Report: ")) + (Directory / TEXT("validation.json"))) : TEXT(" Could not save the validation report.")));
 }
 void UNuxieLabWidget::Validate() {
-  if (!Save->Command.OperationId.IsEmpty() && !Save->Resolved.Contains(Save->Command.OperationId)) { Log(TEXT("Resolve the saved operation before validation.")); return; }
+  if (!Save->Command.Operation.IsEmpty() && !Save->Resolved.Contains(Save->Command.Operation)) { Log(TEXT("Resolve the saved operation before validation.")); return; }
   const FString CustomerId = Client->GetFeatureSnapshot().CustomerId;
   if (CustomerId.IsEmpty()) { Log(TEXT("Configure and identify before validation.")); return; }
   const FString FeatureId = Feature->GetText().ToString();
-  FNuxieFeatureQuery Query; Query.Policy = ENuxieFeaturePolicy::Remote; Query.EntityId = Entity->GetText().ToString();
-  FNuxieFeatureQuery OtherQuery = Query; OtherQuery.EntityId = ComparisonEntity->GetText().ToString();
-  if (Query.EntityId.IsEmpty() || OtherQuery.EntityId.IsEmpty() || Query.EntityId == OtherQuery.EntityId) { Log(TEXT("Validation requires two different entity IDs.")); return; }
+  FNuxieFeatureQuery Query; Query.bRefresh = true;
   bOperationPending = true;
-  Client->CheckFeature(FeatureId, Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, CustomerId, FeatureId, Query, OtherQuery](const TNuxieResult<FNuxieFeatureAccess>& Before) {
-    if (!Before.IsSuccess()) { ValidationFinished(false, TEXT("Initial entity query: ") + Before.GetError().Message); return; }
+  Client->CheckFeature(FeatureId, Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, CustomerId, FeatureId, Query](const TNuxieResult<FNuxieFeatureAccess>& Before) {
+    if (!Before.IsSuccess()) { ValidationFinished(false, TEXT("Initial feature query: ") + Before.GetError().Message); return; }
     const auto Initial = Before.GetValue();
-    if (!Initial.bHasBalance || Initial.bUnlimited || Initial.Balance < 1) { ValidationFinished(false, TEXT("The spending entity needs a finite balance of at least one.")); return; }
-    Client->CheckFeature(FeatureId, OtherQuery, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, CustomerId, FeatureId, Query, OtherQuery, Initial](const TNuxieResult<FNuxieFeatureAccess>& OtherBefore) {
-      if (!OtherBefore.IsSuccess()) { ValidationFinished(false, TEXT("Initial comparison query: ") + OtherBefore.GetError().Message); return; }
-      const auto OtherInitial = OtherBefore.GetValue();
-      if (!OtherInitial.bHasBalance || OtherInitial.bUnlimited) { ValidationFinished(false, TEXT("The comparison entity needs a finite balance.")); return; }
-      if (Client->GetFeatureSnapshot().CustomerId != CustomerId) { ValidationFinished(false, TEXT("Identity changed before the debit.")); return; }
-      Save->Customer = CustomerId; Save->Feature = FeatureId; Save->Command = FNuxieFeatureCommand(); Save->Command.EntityId = Query.EntityId; Save->Command.OperationId = FGuid::NewGuid().ToString();
-      if (!SaveLabSave(Save)) { Save->Command.OperationId.Reset(); ValidationFinished(false, TEXT("Cannot save the pending operation; no debit was sent.")); return; }
-      const auto Command = Save->Command;
-      Client->ConsumeFeature(FeatureId, Command, FNuxieConsumeCompletion::CreateWeakLambda(this, [this, CustomerId, FeatureId, Query, OtherQuery, Initial, OtherInitial, Command](const TNuxieResult<FNuxieUsageReceipt>& First) {
-        if (!First.IsSuccess()) { ValidationFinished(false, TEXT("Debit unresolved; retry the saved ID: ") + First.GetError().Message); return; }
-        const auto Receipt = First.GetValue();
-        if (Receipt.CustomerId != CustomerId || Receipt.OperationId != Command.OperationId) { ValidationFinished(false, TEXT("Receipt ownership differs.")); return; }
-        if (!Receipt.bAccepted || Receipt.bIdempotentReplay) {
-          // A denied outcome is resolved, but never a gameplay reward.
-          if (!Receipt.bAccepted) { Save->Resolved.AddUnique(Command.OperationId); if (!SaveLabSave(Save)) Save->Resolved.Remove(Command.OperationId); }
-          ValidationFinished(false, TEXT("Expected a newly accepted debit; received ") + Receipt.Code); return;
-        }
-        Save->Applied.AddUnique(Command.OperationId); Save->Resolved.AddUnique(Command.OperationId);
-        if (!SaveLabSave(Save)) { Save->Applied.Remove(Command.OperationId); Save->Resolved.Remove(Command.OperationId); ValidationFinished(false, TEXT("Could not save gameplay application; retry the saved ID.")); return; }
-        Client->ConsumeFeature(FeatureId, Command, FNuxieConsumeCompletion::CreateWeakLambda(this, [this, FeatureId, Query, OtherQuery, Initial, OtherInitial, Command, Receipt](const TNuxieResult<FNuxieUsageReceipt>& Replay) {
-          if (!Replay.IsSuccess()) { ValidationFinished(false, TEXT("Replay unresolved: ") + Replay.GetError().Message); return; }
-          const auto Second = Replay.GetValue();
-          if (!Second.bAccepted || !Second.bIdempotentReplay || Second.OperationId != Receipt.OperationId || Second.CustomerId != Receipt.CustomerId || Second.bHasBalance != Receipt.bHasBalance || (Second.bHasBalance && Second.Balance != Receipt.Balance)) { ValidationFinished(false, TEXT("Replay changed the authoritative receipt.")); return; }
-          Client->CheckFeature(FeatureId, Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, FeatureId, OtherQuery, Initial, OtherInitial, Command](const TNuxieResult<FNuxieFeatureAccess>& After) {
-            if (!After.IsSuccess()) { ValidationFinished(false, TEXT("Final balance unavailable: ") + After.GetError().Message); return; }
-            const auto Access = After.GetValue();
-            if (!Access.bHasBalance || Access.bUnlimited || Access.Balance != Initial.Balance - 1 || Save->Applied.FilterByPredicate([Command](const FString& Id) { return Id == Command.OperationId; }).Num() != 1) { ValidationFinished(false, TEXT("Balance delta or saved action count differs.")); return; }
-            Client->CheckFeature(FeatureId, OtherQuery, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, OtherInitial](const TNuxieResult<FNuxieFeatureAccess>& OtherAfter) {
-              if (!OtherAfter.IsSuccess()) { ValidationFinished(false, TEXT("Final comparison unavailable: ") + OtherAfter.GetError().Message); return; }
-              const auto Access = OtherAfter.GetValue();
-              const bool bUnchanged = Access.bHasBalance && !Access.bUnlimited && Access.Balance == OtherInitial.Balance && Access.bAllowed == OtherInitial.bAllowed;
-              ValidationFinished(bUnchanged, bUnchanged ? TEXT("One debit, one saved action, exact replay, and unchanged second entity.") : TEXT("The second entity changed."));
-            }));
-          }));
+    if (!Initial.bHasBalance || Initial.bUnlimited || Initial.Balance < 1) { ValidationFinished(false, TEXT("The spending feature needs a finite balance of at least one.")); return; }
+    if (Client->GetFeatureSnapshot().CustomerId != CustomerId) { ValidationFinished(false, TEXT("Identity changed before the debit.")); return; }
+    Save->Customer = CustomerId; Save->Feature = FeatureId; Save->Command = FNuxieSpendCommand(); Save->Command.Operation = FGuid::NewGuid().ToString();
+    if (!SaveLabSave(Save)) { Save->Command.Operation.Reset(); ValidationFinished(false, TEXT("Cannot save the pending operation; no debit was sent.")); return; }
+    const auto Command = Save->Command;
+    Client->SpendFeature(FeatureId, Command, FNuxieSpendCompletion::CreateWeakLambda(this, [this, FeatureId, Query, Initial, Command](const TNuxieResult<FNuxieSpendResult>& First) {
+      if (!First.IsSuccess()) { ValidationFinished(false, TEXT("Debit unresolved; retry the saved ID: ") + First.GetError().Message); return; }
+      const auto Spend = First.GetValue();
+      if (Spend.Operation != Command.Operation) { ValidationFinished(false, TEXT("Spend operation differs.")); return; }
+      if (!Spend.bSpent) {
+        Save->Resolved.AddUnique(Command.Operation); if (!SaveLabSave(Save)) Save->Resolved.Remove(Command.Operation);
+        ValidationFinished(false, TEXT("Expected a newly accepted debit; received ") + (Spend.bHasReason ? Spend.Reason : TEXT("denied"))); return;
+      }
+      Save->Applied.AddUnique(Command.Operation); Save->Resolved.AddUnique(Command.Operation);
+      if (!SaveLabSave(Save)) { Save->Applied.Remove(Command.Operation); Save->Resolved.Remove(Command.Operation); ValidationFinished(false, TEXT("Could not save gameplay application; retry the saved ID.")); return; }
+      Client->SpendFeature(FeatureId, Command, FNuxieSpendCompletion::CreateWeakLambda(this, [this, FeatureId, Query, Initial, Command, Spend](const TNuxieResult<FNuxieSpendResult>& Replay) {
+        if (!Replay.IsSuccess()) { ValidationFinished(false, TEXT("Replay unresolved: ") + Replay.GetError().Message); return; }
+        const auto Second = Replay.GetValue();
+        if (!Second.bSpent || Second.Operation != Spend.Operation || Second.Balance != Spend.Balance) { ValidationFinished(false, TEXT("Replay changed the authoritative spend result.")); return; }
+        Client->CheckFeature(FeatureId, Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, Initial, Command](const TNuxieResult<FNuxieFeatureAccess>& After) {
+          if (!After.IsSuccess()) { ValidationFinished(false, TEXT("Final balance unavailable: ") + After.GetError().Message); return; }
+          const auto Access = After.GetValue();
+          const bool bOk = Access.bHasBalance && !Access.bUnlimited && Access.Balance == Initial.Balance - 1 && Save->Applied.FilterByPredicate([Command](const FString& Id) { return Id == Command.Operation; }).Num() == 1;
+          ValidationFinished(bOk, bOk ? TEXT("One debit, one saved action, and exact replay.") : TEXT("Balance delta or saved action count differs."));
         }));
       }));
     }));
@@ -469,55 +437,53 @@ void UNuxieLabWidget::RunLifecycle(int32 Step) {
   });
   switch (Step) {
     case 0: Client->Dismiss(Next); break;
-    case 1: Client->SetLocale(TEXT("fr"), Next); break;
-    case 2: Client->SetLocale(TEXT(""), Next); break;
-    case 3: Client->Reset(Next); break;
-    case 4: case 6: case 12: case 14:
+    case 1: Client->Reset(Next); break;
+    case 2: case 4: case 10: case 12:
       Client->GetIdentity(FNuxieIdentityCompletion::CreateWeakLambda(this, [this, Step](const TNuxieResult<FNuxieIdentity>& Result) {
         if (!Result.IsSuccess()) { LifecycleFinished(false, Result.GetError().Message); return; }
         const auto& Identity = Result.GetValue();
-        const bool Valid = Step == 4 ? !Identity.bIdentified && !Identity.AnonymousId.IsEmpty() && Identity.CustomerId != Customer->GetText().ToString() : Identity.bIdentified && Identity.CustomerId == Customer->GetText().ToString();
+        const bool Valid = Step == 2 ? !Identity.bIdentified && !Identity.AnonymousId.IsEmpty() && Identity.CustomerId != Customer->GetText().ToString() : Identity.bIdentified && Identity.CustomerId == Customer->GetText().ToString();
         if (!Valid) { LifecycleFinished(false, TEXT("Identity invariant failed.")); return; }
-        if (Step == 14) { LifecycleFinished(true, TEXT("Locale, anonymous reset, reidentify, denied usage/replay, shutdown/reconfigure, and identity across map travel.")); return; }
+        if (Step == 12) { LifecycleFinished(true, TEXT("Anonymous reset, reidentify, denied spend/replay, shutdown/reconfigure, and identity across map travel.")); return; }
         RunLifecycle(Step + 1);
       })); break;
-    case 5: case 11: Client->Identify(Customer->GetText().ToString(), FNuxieIdentityOptions(), Next); break;
-    case 7: {
-      FNuxieFeatureQuery Query; Query.Policy = ENuxieFeaturePolicy::Remote; Query.EntityId = Entity->GetText().ToString();
+    case 3: case 9: Client->Identify(Customer->GetText().ToString(), FNuxieIdentityOptions(), Next); break;
+    case 5: {
+      FNuxieFeatureQuery Query; Query.bRefresh = true;
       Client->CheckFeature(Feature->GetText().ToString(), Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, Query](const TNuxieResult<FNuxieFeatureAccess>& Before) {
         if (!Before.IsSuccess()) {
           const auto& Error = Before.GetError();
-          LifecycleFinished(false, FString::Printf(TEXT("Denied-use entity query failed (%s / %s): %s"), *StaticEnum<ENuxieErrorCode>()->GetNameStringByValue(static_cast<int64>(Error.Code)), *Error.NativeCode, *Error.Message));
+          LifecycleFinished(false, FString::Printf(TEXT("Denied-use feature query failed (%s / %s): %s"), *StaticEnum<ENuxieErrorCode>()->GetNameStringByValue(static_cast<int64>(Error.Code)), *Error.NativeCode, *Error.Message));
           return;
         }
         const auto& Access = Before.GetValue();
         if (!Access.bHasBalance || Access.bUnlimited) {
-          LifecycleFinished(false, FString::Printf(TEXT("Denied-use check requires a finite entity balance (hasBalance=%s, unlimited=%s)."), Access.bHasBalance ? TEXT("true") : TEXT("false"), Access.bUnlimited ? TEXT("true") : TEXT("false")));
+          LifecycleFinished(false, FString::Printf(TEXT("Denied-use check requires a finite balance (hasBalance=%s, unlimited=%s)."), Access.bHasBalance ? TEXT("true") : TEXT("false"), Access.bUnlimited ? TEXT("true") : TEXT("false")));
           return;
         }
-        const double Balance = Before.GetValue().Balance;
-        FNuxieFeatureCommand Command; Command.EntityId = Query.EntityId; Command.Quantity = Balance + 1; Command.OperationId = FGuid::NewGuid().ToString();
-        Client->ConsumeFeature(Feature->GetText().ToString(), Command, FNuxieConsumeCompletion::CreateWeakLambda(this, [this, Query, Command, Balance](const TNuxieResult<FNuxieUsageReceipt>& Denied) {
-          if (!Denied.IsSuccess() || Denied.GetValue().bAccepted || Denied.GetValue().bIdempotentReplay) { LifecycleFinished(false, TEXT("Over-balance consumption was not denied.")); return; }
-          Client->ConsumeFeature(Feature->GetText().ToString(), Command, FNuxieConsumeCompletion::CreateWeakLambda(this, [this, Query, Balance](const TNuxieResult<FNuxieUsageReceipt>& Replay) {
-            if (!Replay.IsSuccess() || Replay.GetValue().bAccepted || !Replay.GetValue().bIdempotentReplay) { LifecycleFinished(false, TEXT("Denied receipt did not replay.")); return; }
+        const int64 Balance = Before.GetValue().Balance;
+        FNuxieSpendCommand Command; Command.Amount = Balance + 1; Command.Operation = FGuid::NewGuid().ToString();
+        Client->SpendFeature(Feature->GetText().ToString(), Command, FNuxieSpendCompletion::CreateWeakLambda(this, [this, Query, Command, Balance](const TNuxieResult<FNuxieSpendResult>& Denied) {
+          if (!Denied.IsSuccess() || Denied.GetValue().bSpent) { LifecycleFinished(false, TEXT("Over-balance spend was not denied.")); return; }
+          Client->SpendFeature(Feature->GetText().ToString(), Command, FNuxieSpendCompletion::CreateWeakLambda(this, [this, Query, Balance](const TNuxieResult<FNuxieSpendResult>& Replay) {
+            if (!Replay.IsSuccess() || Replay.GetValue().bSpent || Replay.GetValue().Balance != Balance) { LifecycleFinished(false, TEXT("Denied spend did not replay cleanly.")); return; }
             Client->CheckFeature(Feature->GetText().ToString(), Query, FNuxieFeatureCompletion::CreateWeakLambda(this, [this, Balance](const TNuxieResult<FNuxieFeatureAccess>& After) {
-              if (!After.IsSuccess() || !After.GetValue().bHasBalance || After.GetValue().Balance != Balance) { LifecycleFinished(false, TEXT("Denied consumption changed the balance.")); return; }
-              RunLifecycle(8);
+              if (!After.IsSuccess() || !After.GetValue().bHasBalance || After.GetValue().Balance != Balance) { LifecycleFinished(false, TEXT("Denied spend changed the balance.")); return; }
+              RunLifecycle(6);
             }));
           }));
         }));
       })); break;
     }
-    case 8: Client->Shutdown(Next); break;
-    case 9:
+    case 6: Client->Shutdown(Next); break;
+    case 7:
       if (Client->GetStatus().Kind != ENuxieStatusKind::Unconfigured) { LifecycleFinished(false, TEXT("Shutdown did not clear configured status.")); return; }
-      RunLifecycle(10); break;
-    case 10: {
+      RunLifecycle(8); break;
+    case 8: {
       FNuxieOptions Options; Options.IOSPublicKey = Options.AndroidPublicKey = PublicKey->GetText().ToString(); Options.Environment = ENuxieEnvironment::Development;
       Client->Configure(Options, Next); break;
     }
-    case 13: {
+    case 11: {
       const FString Path = LabDirectory() / TEXT("auto.json");
       FString Json; TSharedPtr<FJsonObject> Settings;
       if (!FFileHelper::LoadFileToString(Json, *Path) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Settings)) { LifecycleFinished(false, TEXT("Cannot save map-travel continuation.")); return; }
@@ -540,9 +506,9 @@ void UNuxieLabWidget::NativeConstruct() {
   FString Json; TSharedPtr<FJsonObject> Settings;
   if (!FFileHelper::LoadFileToString(Json, *Path)) { Log(TEXT("No development runner settings loaded; use the Lab controls for manual validation.")); return; }
   if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Settings) || !Settings) { Log(TEXT("Invalid development runner JSON.")); return; }
-  FString Key, CustomerId, FeatureId, EntityId, OtherEntityId;
-  if (!Settings->TryGetStringField(TEXT("publicKey"), Key) || !Settings->TryGetStringField(TEXT("customerId"), CustomerId) || !Settings->TryGetStringField(TEXT("featureId"), FeatureId) || !Settings->TryGetStringField(TEXT("entityId"), EntityId) || !Settings->TryGetStringField(TEXT("comparisonEntityId"), OtherEntityId)) { Log(TEXT("Development runner requires publicKey, customerId, featureId, entityId, comparisonEntityId.")); return; }
-  PublicKey->SetText(FText::FromString(Key)); Customer->SetText(FText::FromString(CustomerId)); Feature->SetText(FText::FromString(FeatureId)); Entity->SetText(FText::FromString(EntityId)); ComparisonEntity->SetText(FText::FromString(OtherEntityId));
+  FString Key, CustomerId, FeatureId;
+  if (!Settings->TryGetStringField(TEXT("publicKey"), Key) || !Settings->TryGetStringField(TEXT("customerId"), CustomerId) || !Settings->TryGetStringField(TEXT("featureId"), FeatureId)) { Log(TEXT("Development runner requires publicKey, customerId, featureId.")); return; }
+  PublicKey->SetText(FText::FromString(Key)); Customer->SetText(FText::FromString(CustomerId)); Feature->SetText(FText::FromString(FeatureId));
   bool bResumePresentation = false; Settings->TryGetBoolField(TEXT("resumePresentationTravel"), bResumePresentation);
   if (bResumePresentation) {
     Settings->SetBoolField(TEXT("resumePresentationTravel"), false);
@@ -562,7 +528,7 @@ void UNuxieLabWidget::NativeConstruct() {
     Settings->SetBoolField(TEXT("resumeLifecycle"), false); Settings->SetBoolField(TEXT("configureOnly"), true);
     FJsonSerializer::Serialize(Settings.ToSharedRef(), TJsonWriterFactory<>::Create(&Json)); FFileHelper::SaveStringToFile(Json, *Path);
     if (!GetWorld()->GetMapName().Contains(TEXT("Second")) || Client->GetStatus().Kind != ENuxieStatusKind::Ready) { LifecycleFinished(false, TEXT("Configured client did not survive map travel.")); return; }
-    RunLifecycle(14); return;
+    RunLifecycle(12); return;
   }
   bool bLifecycle = false; Settings->TryGetBoolField(TEXT("lifecycle"), bLifecycle);
   bool bGameOwnedPause = false; Settings->TryGetBoolField(TEXT("gameOwnedPause"), bGameOwnedPause);

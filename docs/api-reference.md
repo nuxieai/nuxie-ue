@@ -10,10 +10,11 @@ Include `NuxieSubsystem.h` and obtain the subsystem from your `UGameInstance`. A
 | Reset | FNuxieCompletion | None |
 | GetIdentity | FNuxieIdentityCompletion | None |
 | CheckFeature | FNuxieFeatureCompletion | FeatureId, FNuxieFeatureQuery |
-| ConsumeFeature | FNuxieConsumeCompletion | FeatureId, FNuxieFeatureCommand |
+| SpendFeature | FNuxieSpendCompletion | FeatureId, FNuxieSpendCommand |
+| RefreshFeatures | FNuxieRefreshFeaturesCompletion | None |
 | Trigger | FNuxieCompletion | EventName, FNuxieProperties |
 | Dismiss | FNuxieCompletion | None |
-| SetLocale | FNuxieCompletion | Locale; empty restores device locale |
+| Navigate | FNuxieNavigateCompletion | Url |
 
 Each async Blueprint node has typed Success and Failure delegates. The C++ completion types use Unreal `TDelegate` and support `CreateWeakLambda`.
 
@@ -21,9 +22,9 @@ Each async Blueprint node has typed Success and Failure delegates. The C++ compl
 
 Synchronous reads: `GetStatus`, `GetFeatureSnapshot`, `GetFeatureState`.
 
-Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnActivity`, `OnAppAction`, `OnError`.
+Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnAppAction`, `OnError`.
 
-Input values are separate from native scalar results. `FNuxieProperties` supports nested portable JSON. Native activity and app-action property maps use `FNuxieScalar`, whose tagged Integer field is a full int64.
+Input values are separate from native scalar results. `FNuxieProperties` supports nested portable JSON. Native app-action payload maps use `FNuxieScalar`, whose tagged Integer field is a full int64.
 
 The canonical fields, presence flags, and Blueprint metadata are in `Source/Nuxie/Public/NuxieTypes.h`. The [README](../README.md) explains their lifecycle and gameplay semantics.
 

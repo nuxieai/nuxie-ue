@@ -5,7 +5,7 @@
 #include "NuxieBlueprintLibrary.h"
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNuxieWireContract, "Nuxie.Contract.ValuesAndReceipts", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FNuxieWireContract::RunTest(const FString&) {
-  for (const TCHAR* Name : { TEXT("appAction"), TEXT("activity"), TEXT("purchase"), TEXT("restore"), TEXT("features") }) {
+  for (const TCHAR* Name : { TEXT("appAction"), TEXT("purchase"), TEXT("restore"), TEXT("features") }) {
     auto Event = NuxieWire::Object(TEXT("{\"session\":\"current\",\"identityGeneration\":\"2\"}"));
     Event->SetStringField(TEXT("name"), Name);
     TestTrue(TEXT("current customer event admitted"), NuxieWire::EventMatchesIdentity(Event, TEXT("current"), TEXT("2"), false));
@@ -39,18 +39,28 @@ bool FNuxieWireContract::RunTest(const FString&) {
   TestEqual(TEXT("array contains both values"), Built->GetArrayField(TEXT("items")).Num(), 2);
   FNuxieJsonValue Parsed;
   TestFalse(TEXT("multiple root values rejected"), FNuxieJsonValue::TryParse(TEXT("1,2"), Parsed, Error));
-  auto AccessObject = NuxieWire::Object(TEXT("{\"allowed\":false,\"unlimited\":false,\"balance\":0,\"type\":\"metered\"}"));
+  auto AccessObject = NuxieWire::Object(TEXT("{\"featureId\":\"coins\",\"allowed\":false,\"isMetered\":true,\"unlimited\":false,\"balance\":0,\"endsAtMs\":null,\"staleAtMs\":1700000000000}"));
   FNuxieFeatureAccess Access;
   TestTrue(TEXT("zero access decodes"), NuxieWire::Access(AccessObject, Access));
+  TestEqual(TEXT("feature id preserved"), Access.FeatureId, FString(TEXT("coins")));
+  TestTrue(TEXT("metered flag preserved"), Access.bIsMetered);
   TestTrue(TEXT("zero is present"), Access.bHasBalance);
+  TestEqual(TEXT("zero integer balance"), Access.Balance, int64(0));
   TestFalse(TEXT("zero is not unlimited"), Access.bUnlimited);
-  auto ReceiptObject = NuxieWire::Object(TEXT("{\"customerId\":\"a\",\"featureId\":\"coins\",\"operationId\":\"saved\",\"quantity\":1,\"occurredAtMs\":null,\"accepted\":true,\"code\":\"accepted\",\"balance\":0,\"unlimited\":false,\"active\":true,\"idempotentReplay\":true}"));
-  FNuxieUsageReceipt Receipt;
-  TestTrue(TEXT("authoritative receipt decodes"), NuxieWire::Receipt(ReceiptObject, Receipt));
-  TestTrue(TEXT("accepted last unit stays accepted"), Receipt.bAccepted);
-  TestTrue(TEXT("replay retained"), Receipt.bIdempotentReplay);
-  ReceiptObject->SetNumberField(TEXT("quantity"), 1.5);
-  TestFalse(TEXT("fractional command rejected"), NuxieWire::Receipt(ReceiptObject, Receipt));
+  TestFalse(TEXT("null endsAtMs is absent"), Access.bHasEndsAt);
+  TestTrue(TEXT("staleAtMs is present"), Access.bHasStaleAt);
+  TestEqual(TEXT("staleAtMs preserved"), Access.StaleAtMs, int64(1700000000000LL));
+  auto SpendObject = NuxieWire::Object(TEXT("{\"featureId\":\"coins\",\"operation\":\"saved\",\"amount\":1,\"spent\":true,\"reason\":null,\"balance\":0,\"unlimited\":false}"));
+  FNuxieSpendResult Spend;
+  TestTrue(TEXT("authoritative spend result decodes"), NuxieWire::SpendResult(SpendObject, Spend));
+  TestTrue(TEXT("spent last unit stays spent"), Spend.bSpent);
+  TestFalse(TEXT("null reason is absent"), Spend.bHasReason);
+  TestEqual(TEXT("remaining balance zero"), Spend.Balance, int64(0));
+  SpendObject->SetNumberField(TEXT("amount"), 1.5);
+  TestFalse(TEXT("fractional spend amount rejected"), NuxieWire::SpendResult(SpendObject, Spend));
+  FNuxieFeatureCollection Collection;
+  TestTrue(TEXT("feature collection decodes"), NuxieWire::FeatureCollection(NuxieWire::Object(TEXT("{\"all\":{\"coins\":{\"featureId\":\"coins\",\"allowed\":true,\"isMetered\":true,\"unlimited\":false,\"balance\":5,\"endsAtMs\":null,\"staleAtMs\":null}}}")), Collection));
+  TestEqual(TEXT("collection contains coins"), Collection.All.Num(), 1);
   FNuxieFeatureSnapshot Snapshot;
   TestTrue(TEXT("full unsigned generation preserved"), NuxieWire::Snapshot(NuxieWire::Object(TEXT("{\"identityGeneration\":\"18446744073709551615\",\"revision\":\"9007199254740993\",\"state\":\"unknown\",\"all\":{}}")), Snapshot));
   TestEqual(TEXT("revision is exact"), Snapshot.Revision, FString(TEXT("9007199254740993")));
@@ -60,8 +70,9 @@ bool FNuxieWireContract::RunTest(const FString&) {
   TestEqual(TEXT("minimum exact"), Scalars[TEXT("minimum")].Integer, MIN_int64);
   TestEqual(TEXT("maximum exact"), Scalars[TEXT("maximum")].Integer, MAX_int64);
   FNuxieStoreProduct Product;
-  auto ProductObject = NuxieWire::Object(TEXT("{\"platform\":\"android\",\"productId\":\"logical\",\"storeProductId\":\"store\",\"placementId\":\"shop\",\"offerId\":null,\"displayPrice\":\"\",\"pricingPhases\":[]}"));
-  TestTrue(TEXT("selected product decodes"), NuxieWire::Product(ProductObject, Product));
+  auto ProductObject = NuxieWire::Object(TEXT("{\"platform\":\"android\",\"productId\":\"logical\",\"storeProductId\":\"store\",\"placementId\":null,\"offerId\":null,\"displayPrice\":\"\",\"pricingPhases\":[]}"));
+  TestTrue(TEXT("selected product with null placement decodes"), NuxieWire::Product(ProductObject, Product));
+  TestFalse(TEXT("null placement is absent"), Product.bHasPlacementId);
   TestFalse(TEXT("null offer is absent"), Product.bHasOfferId);
   TestTrue(TEXT("empty display price remains present"), Product.bHasDisplayPrice);
   TestTrue(TEXT("empty phases remain present"), Product.bHasPricingPhases);

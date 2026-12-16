@@ -19,17 +19,16 @@ class UNuxieLabPresentation : public UGameInstanceSubsystem {
 public:
   void Initialize(FSubsystemCollectionBase& Collection) override;
   void Deinitialize() override;
-  bool IsPresenting() const { return !ActiveExperiences.IsEmpty(); }
+  bool IsPresenting() const { return bPresenting; }
+  void SetPresenting(bool bInPresenting);
 private:
   UPROPERTY() TObjectPtr<UNuxieSubsystem> Client;
-  TSet<FString> ActiveExperiences;
-  TArray<FString> SeenActivities;
+  bool bPresenting = false;
   TWeakObjectPtr<UWorld> PausedWorld;
   bool bOwnsPause = false;
   FDelegateHandle MapLoaded;
   void ApplyPause(UWorld* World);
   void RestorePause();
-  UFUNCTION() void Activity(const FNuxieActivity& Value);
   UFUNCTION() void Status(const FNuxieStatus& Value);
   UFUNCTION() void Identity(const FNuxieIdentity& Value);
 };
@@ -54,7 +53,7 @@ class UNuxieLabSave : public USaveGame {
 public:
   UPROPERTY() FString Customer;
   UPROPERTY() FString Feature;
-  UPROPERTY() FNuxieFeatureCommand Command;
+  UPROPERTY() FNuxieSpendCommand Command;
   UPROPERTY() TArray<FString> Applied;
   UPROPERTY() TArray<FString> Resolved;
 };
@@ -78,9 +77,7 @@ private:
   UPROPERTY() TObjectPtr<UEditableTextBox> PublicKey;
   UPROPERTY() TObjectPtr<UEditableTextBox> Customer;
   UPROPERTY() TObjectPtr<UEditableTextBox> Feature;
-  UPROPERTY() TObjectPtr<UEditableTextBox> Entity;
   UPROPERTY() TObjectPtr<UEditableTextBox> Event;
-  UPROPERTY() TObjectPtr<UEditableTextBox> ComparisonEntity;
   bool bOperationPending = false;
   void ValidationFinished(bool bPassed, const FString& Message);
   UPROPERTY() TObjectPtr<UTextBlock> Output;
@@ -88,13 +85,12 @@ private:
   void Log(const FString& Text);
   void Button(const FString& Label, TFunction<void()> Action);
   UEditableTextBox* Input(const FString& Hint, const FString& Value);
-  void Consume();
+  void Spend();
   void Validate();
   void RunLifecycle(int32 Step);
   void LifecycleFinished(bool bPassed, const FString& Message);
   FNuxieCompletion Completion(const FString& Label);
   UFUNCTION() void FeaturesChanged(const FNuxieFeatureSnapshot& Snapshot);
-  UFUNCTION() void Activity(const FNuxieActivity& Value);
   UFUNCTION() void AppAction(const FNuxieAppAction& Value);
 };
 UCLASS()

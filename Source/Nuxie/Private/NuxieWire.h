@@ -12,7 +12,8 @@ FNuxieError Error(ENuxieErrorCode Code, const FString& Message, const FString& N
 FNuxieError NativeError(const FObject& Value);
 bool Access(const FObject& Value, FNuxieFeatureAccess& Out);
 bool Identity(const FObject& Value, FNuxieIdentity& Out);
-bool Receipt(const FObject& Value, FNuxieUsageReceipt& Out);
+bool SpendResult(const FObject& Value, FNuxieSpendResult& Out);
+bool FeatureCollection(const FObject& Value, FNuxieFeatureCollection& Out);
 bool Snapshot(const FObject& Value, FNuxieFeatureSnapshot& Out);
 FNuxieProperties Properties(const FObject& Value);
 bool Scalars(const FObject& Value, TMap<FString, FNuxieScalar>& Out);

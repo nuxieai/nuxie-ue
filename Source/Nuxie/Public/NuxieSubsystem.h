@@ -9,7 +9,6 @@ class UNuxieRestoreRequest;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieStatusEvent, const FNuxieStatus&, Status);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieIdentityEvent, const FNuxieIdentity&, Identity);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieFeaturesEvent, const FNuxieFeatureSnapshot&, Snapshot);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieActivityEvent, const FNuxieActivity&, Activity);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieAppActionEvent, const FNuxieAppAction&, Action);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieErrorEvent, const FNuxieError&, Error);
 
@@ -27,17 +26,17 @@ public:
   void Reset(FNuxieCompletion Completion);
   void GetIdentity(FNuxieIdentityCompletion Completion);
   void CheckFeature(const FString& FeatureId, const FNuxieFeatureQuery& Query, FNuxieFeatureCompletion Completion);
-  void ConsumeFeature(const FString& FeatureId, const FNuxieFeatureCommand& Command, FNuxieConsumeCompletion Completion);
+  void SpendFeature(const FString& FeatureId, const FNuxieSpendCommand& Command, FNuxieSpendCompletion Completion);
+  void RefreshFeatures(FNuxieRefreshFeaturesCompletion Completion);
   void Trigger(const FString& EventName, const FNuxieProperties& Properties, FNuxieCompletion Completion);
   void Dismiss(FNuxieCompletion Completion);
-  void SetLocale(const FString& Locale, FNuxieCompletion Completion);
+  void Navigate(const FString& Url, FNuxieNavigateCompletion Completion);
   UFUNCTION(BlueprintPure, Category="Nuxie") FNuxieStatus GetStatus() const;
   UFUNCTION(BlueprintPure, Category="Nuxie|Features") FNuxieFeatureSnapshot GetFeatureSnapshot() const;
   UFUNCTION(BlueprintPure, Category="Nuxie|Features") FNuxieFeatureState GetFeatureState(const FString& FeatureId) const;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieStatusEvent OnStatusChanged;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieIdentityEvent OnIdentityChanged;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieFeaturesEvent OnFeaturesChanged;
-  UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieActivityEvent OnActivity;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieAppActionEvent OnAppAction;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieErrorEvent OnError;
 private:

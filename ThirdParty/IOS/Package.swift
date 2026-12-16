@@ -33,8 +33,7 @@ let package = Package(
     ),
     .testTarget(
       name: "NuxieUnrealBridgeTests",
-      dependencies: ["NuxieUnrealBridge"],
-      resources: [.copy("native-v3")]
+      dependencies: ["NuxieUnrealBridge"]
     )
   ],
   swiftLanguageModes: [.v5]

@@ -18,7 +18,7 @@ import zipfile
 from android_sdk import sdk_view
 from native_artifacts import copy_verified_file, copy_verified_tree, inventory
 from native_prepare import prepare
-from native_v3_fixture import native_v3_fixture
+from native_sync_fixture import native_sync_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / 'scripts/bazel/bazel.sh'
@@ -147,10 +147,9 @@ def ios_check(test=False):
         flags += simulator_flags()
         # Run the original adapter suite with its original endpoint semantics.
         bazel('test', ['//:ios_bridge_test'], [*flags, '--nocache_test_results'], environment(products=products))
-        fixture_directory = ROOT / 'ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/native-v3'
-        with native_v3_fixture(ROOT, SDK, fixture_directory, os.environ['NUXIE_IOS_SIMULATOR_ID'], products['ios']) as fixture_flags:
-            # Compile actions share cache; live network/authentication tests always run.
-            bazel('test', ['//:ios_v3_bridge_test'], [*flags, *fixture_flags, '--nocache_test_results'], environment(products=products))
+        with native_sync_fixture(ROOT, SDK, products['ios']) as fixture_flags:
+            # Compile actions share cache; live Sync round-trip tests always run.
+            bazel('test', ['//:ios_sync_bridge_test'], [*flags, *fixture_flags, '--nocache_test_results'], environment(products=products))
     else:
         bazel('build', ['//:ios_bridge'], flags, environment(products=products))
 

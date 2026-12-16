@@ -20,7 +20,7 @@ The target engine is **UE 5.8**, locally qualified on **5.8.2** with iOS and And
 
 ### Install the plugin
 
-Download [`nuxie-ue-1.0.0.zip`](https://github.com/nuxieai/nuxie-ue/releases/download/v1.0.0/nuxie-ue-1.0.0.zip) and place the prepared plugin in your project's `Plugins/Nuxie` directory:
+Download [`nuxie-ue-0.11.0.zip`](https://github.com/nuxieai/nuxie-ue/releases/download/v0.11.0/nuxie-ue-0.11.0.zip) and place the prepared plugin in your project's `Plugins/Nuxie` directory:
 
 ```text
 MyGame/
@@ -69,35 +69,33 @@ The subsystem belongs to your GameInstance and survives map travel. No SDK Actor
 
 ## Spend a metered feature safely
 
-A feature query can guide the UI. A consumption receipt decides whether the backend accepted a metered action.
+A feature query can guide the UI. A spend result decides whether the backend accepted a metered action.
 
-1. Save a pending action containing the customer, feature, entity, quantity, and operation ID.
-2. Call `ConsumeFeature` with that saved command.
-3. On a successful response, inspect `Receipt.bAccepted`.
+1. Save a pending action containing the customer, feature, amount, and operation ID.
+2. Call `SpendFeature` with that saved command.
+3. On a successful response, inspect `Result.bSpent`.
 4. Apply an accepted gameplay effect once, using its operation ID.
 5. After a timeout or uncertain network result, retry the **same saved command**.
 
 ```text
 Save pending action
-  → Consume Feature (Nuxie)
+  → Spend Feature (Nuxie)
       FeatureId: energy
       Command:
-        OperationId: saved operation ID
-        Quantity: 1
-        EntityId: character-a
+        Operation: saved operation ID
+        Amount: 1
       Success:
-        confirm Receipt.CustomerId belongs to the pending action
-        Accepted → apply that action once
-        Denied   → show Receipt.Code
+        Spent  → apply that action once
+        Denied → show Result.Reason
       Failure:
         retain the pending action and offer a same-ID retry
 ```
 
-A successful API call can return a denied receipt. An accepted last-unit receipt can have **zero remaining balance** and still authorize that action. Do not require both acceptance and a positive remaining balance.
+A successful API call can return a denied result (`bSpent == false`). An accepted last-unit spend can have **zero remaining balance** and still authorize that action. Do not require both acceptance and a positive remaining balance.
 
-Nuxie makes the debit idempotent. Your game owns idempotency for the reward or action. `bIdempotentReplay` tells you that the backend returned a previously recorded outcome; it is not permission to apply gameplay twice.
+Nuxie makes the debit idempotent per `Operation`. Your game owns idempotency for the reward or action.
 
-`Quantity` and `RequiredBalance` are positive Integer64 values up to **2^53−1**. Returned balances are Double values and can be fractional or absent. Generation and revision are exact decimal strings, so unsigned native counters never pass through a Blueprint signed integer or a JSON double.
+`Amount` and `RequiredBalance` are positive 32-bit integers. Returned balances are exact Integer64 values (or absent for boolean features). Generation and revision are exact decimal strings, so unsigned native counters never pass through a Blueprint signed integer or a JSON double.
 
 ### The same operation in C++
 
@@ -107,23 +105,21 @@ Add `"Nuxie"` to your game module's dependencies. The Lab contains the complete 
 #include "NuxieSubsystem.h"
 
 UNuxieSubsystem* Client = GetGameInstance()->GetSubsystem<UNuxieSubsystem>();
-FNuxieFeatureCommand Command;
-Command.OperationId = SavedOperationId; // Persist before sending.
-Command.Quantity = 1;
-Command.EntityId = TEXT("character-a");
+FNuxieSpendCommand Command;
+Command.Operation = SavedOperationId; // Persist before sending.
+Command.Amount = 1;
 
-Client->ConsumeFeature(TEXT("energy"), Command,
-    FNuxieConsumeCompletion::CreateWeakLambda(this,
-        [this](const TNuxieResult<FNuxieUsageReceipt>& Result)
+Client->SpendFeature(TEXT("energy"), Command,
+    FNuxieSpendCompletion::CreateWeakLambda(this,
+        [this](const TNuxieResult<FNuxieSpendResult>& Result)
         {
             if (!Result.IsSuccess())
             {
                 // Keep the saved command for a same-ID retry.
                 return;
             }
-            const FNuxieUsageReceipt& Receipt = Result.GetValue();
-            // Confirm customer ownership before applying the saved action.
-            // Receipt.bAccepted is authoritative, including at zero balance.
+            const FNuxieSpendResult& Spend = Result.GetValue();
+            // Spend.bSpent is authoritative, including at zero balance.
         }));
 ```
 
@@ -136,13 +132,15 @@ Every completion runs on Unreal's game thread. Weak delegates stop invoking a de
 | `GetIdentity` | A coherent customer ID, anonymous ID, and identified flag |
 | `Identify` | Sign in with optional properties and properties-set-once |
 | `Reset` | Sign out and rotate the anonymous identity |
-| `GetFeatureSnapshot` / `GetFeatureState` | Read the current global feature publication without a network request |
-| `CheckFeature` | Query a feature with explicit entity, required balance, and cache/remote policy |
-| `ConsumeFeature` | Submit a durable operation and receive the backend's typed outcome |
+| `GetFeatureSnapshot` / `GetFeatureState` | Read the current feature publication without a network request |
+| `CheckFeature` | Query a feature with explicit required balance and optional refresh |
+| `SpendFeature` | Submit a durable spend operation and receive the backend's typed outcome |
+| `RefreshFeatures` | Force a fresh sync and return all evaluated features |
+| `Navigate` | Route an incoming deep link or URL to the currently presented Experience |
 
-Set `Query.EntityId` for per-character or other entity-scoped access. Set `Query.Policy = Remote` when the query must reach native remote authority. An entity query never overwrites the global UI snapshot.
+Set `Query.bRefresh = true` when the query must reach remote authority instead of returning cached facts.
 
-Await identity changes in sequence. Queries during a transition fail with `LifecycleBusy`; replies admitted under a previous identity fail with `IdentityChanged`. Already-admitted consumption can still return its original customer's receipt, which remains useful for reconciling that saved action. It must not affect another customer's gameplay.
+Await identity changes in sequence. Queries during a transition fail with `LifecycleBusy`; replies admitted under a previous identity fail with `IdentityChanged`. Already-admitted spends can still return their original result, which remains useful for reconciling that saved action. It must not affect another customer's gameplay.
 
 A feature snapshot's customer and native generation are established together from an identity response. Old generations and out-of-order revisions are discarded.
 
@@ -159,13 +157,11 @@ OnAppAction → switch Action.Name
   continue_game → resume the intended game action
 ```
 
-`Trigger` acknowledges native event acceptance. Eligibility and Journey state decide whether an Experience appears. Observe `OnActivity` for runtime activity and `OnAppAction` for authored actions delegated to your game. `Dismiss` requests dismissal.
-
-`OnActivity` belongs to the current customer and SDK session. The bridge checks the native capture-time identity before forwarding, and queued Unreal callbacks retain their session and identity generation. Activity from before Identify, Reset, or shutdown cannot become current again after switching back to the same customer. Native durable analytics retain their original attribution; filtering a stale gameplay callback does not erase that history.
+`Trigger` acknowledges native event acceptance. Observe `OnAppAction` for authored actions delegated to your game. `Dismiss` requests dismissal, and `Navigate` routes deep links to an active Experience. Set `Options.bExperiencesEnabled = false` to disable Experience presentation while keeping feature gating, event tracking, and billing active.
 
 Native Experiences appear above Unreal's viewport. Your game owns pause, input, and audio policy. The bridge dispatcher continues when gameplay is paused. On Android, the plugin enables Unreal's `EnableNewBackgroundBehavior` window mode and briefly wakes the game thread to deliver native replies and App Actions while an Experience covers the game. Keep that setting enabled; no generated GameActivity edits are needed. Actual OS suspension can still delay callbacks.
 
-`FNuxieActivity.Properties` and `FNuxieAppAction.Payload` contain typed `FNuxieScalar` values. Branch on `Kind` to read String, Integer64, Double, or Boolean. Native integer properties retain their full signed 64-bit range. `bHasPayload` distinguishes an absent app-action payload from an empty map.
+`FNuxieAppAction.Payload` contains typed `FNuxieScalar` values. Branch on `Kind` to read String, Integer64, Double, or Boolean. Native integer properties retain their full signed 64-bit range. `bHasPayload` distinguishes an absent app-action payload from an empty map.
 
 ### Structured input values
 
@@ -230,18 +226,16 @@ Equivalent concurrent configuration shares setup. To change keys, options, or co
 
 Ordinary requests have a 90-second active dispatch timeout. Gameplay pause does not stop it; background suspension is excluded. A timeout or shutdown is not rollback. Unsolicited bridge errors use `OnError`; operation errors go to that operation's completion.
 
-`SetLocale` overrides locale; an empty string restores device locale.
-
 ## Explore the examples
 
-- **[NuxieLab](Examples/NuxieLab)** — a C++ UMG app with two maps, a real Blueprint getting-started graph, editable development settings, entity queries, saved consumption and replay, locale, identity, and Experience/App Action activity.
+- **[NuxieLab](Examples/NuxieLab)** — a C++ UMG app with two maps, a real Blueprint getting-started graph, editable development settings, remote feature queries, saved spend and replay, identity, and Experience/App Action handling.
 - **[BlueprintOnly](Examples/BlueprintOnly)** — a consumer with no gameplay C++ module. Install a prepared plugin and open its getting-started map.
 
-The Lab's **Validate debit and replay** action uses a finite metered grant to check that an original operation plus a same-ID replay produces exactly one debit and one saved action. Use a disposable development customer, not production balances. Keep the feature and entity exclusive to that validation run.
+The Lab's **Validate debit and replay** action uses a finite metered grant to check that an original operation plus a same-ID replay produces exactly one debit and one saved action. Use a disposable development customer, not production balances. Keep the feature exclusive to that validation run.
 
 Settings entered into the Lab are local to that run; client public keys can also be provided through Unreal project settings. Saved pending operations live in private app storage on Android and platform SaveGame storage on iOS. Do not retry a saved operation under a different customer.
 
-For local endpoints, use the SDK ingest service from your backend checkout's `pnpm run dev:print` (the service serving `/profile`, `/batch`, and `/entitled`). The iOS debug bridge reads `NUXIE_UNREAL_API_ENDPOINT`; the Android debuggable app reads the same-named launch intent extra. Release builds use the configured Nuxie environment. Never commit local credentials or machine-specific endpoints.
+For local endpoints, use the SDK sync service from your backend checkout's `pnpm run dev:print` (the service serving `/v1/sync`, `/v1/spend`, and `/v1/events`). The iOS debug bridge reads `NUXIE_UNREAL_API_ENDPOINT`; the Android debuggable app reads the same-named launch intent extra. Release builds use the configured Nuxie environment. Never commit local credentials or machine-specific endpoints.
 
 ## Contribute and validate
 
