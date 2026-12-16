@@ -92,7 +92,7 @@ swift_library(
     name = "ios_test_library",
     testonly = True,
     module_name = "NuxieUnrealBridgeTests",
-    srcs = glob(["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/*.swift"], exclude = ["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/NativeV3Tests.swift"]),
+    srcs = glob(["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/*.swift"], exclude = ["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/NativeSyncTests.swift"]),
     deps = [":ios_bridge", "@nuxie_native_ios//:sdk"],
     copts = ["-swift-version", "5"],
     target_compatible_with = ["@platforms//os:ios"],
@@ -104,41 +104,39 @@ ios_unit_test(
     tags = ["manual"],
 )
 
-# Live signed-profile tests have an owned loopback endpoint. Keep the original
+# Live Sync loopback tests have an owned loopback endpoint. Keep the original
 # adapter suite and its configuration semantics in their original test bundle.
 swift_library(
-    name = "ios_v3_test_library",
+    name = "ios_sync_test_library",
     testonly = True,
-    module_name = "NuxieUnrealNativeV3Tests",
-    srcs = ["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/NativeV3Tests.swift"],
+    module_name = "NuxieUnrealNativeSyncTests",
+    srcs = ["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/NativeSyncTests.swift"],
     deps = [":ios_bridge", "@nuxie_native_ios//:sdk"],
     copts = ["-swift-version", "5"],
     target_compatible_with = ["@platforms//os:ios"],
 )
-# Hosted XCTest retains the native authentication log oracle.
 swift_library(
-    name = "native_v3_test_host_library",
+    name = "native_sync_test_host_library",
     testonly = True,
-    module_name = "NuxieNativeV3TestHost",
-    srcs = ["ThirdParty/IOS/TestHost/NativeV3TestHost.swift"],
+    module_name = "NuxieNativeSyncTestHost",
+    srcs = ["ThirdParty/IOS/TestHost/NativeSyncTestHost.swift"],
     copts = ["-swift-version", "5"],
     target_compatible_with = ["@platforms//os:ios"],
 )
 ios_application(
-    name = "native_v3_test_host",
+    name = "native_sync_test_host",
     testonly = True,
-    bundle_id = "ai.nuxie.unreal.native-v3-tests",
-    deps = [":native_v3_test_host_library"],
+    bundle_id = "ai.nuxie.unreal.native-sync-tests",
+    deps = [":native_sync_test_host_library"],
     families = ["iphone", "ipad"],
     infoplists = ["ThirdParty/IOS/TestHost/Info.plist"],
     minimum_os_version = "17.0",
 )
 ios_unit_test(
-    name = "ios_v3_bridge_test",
-    deps = [":ios_v3_test_library"],
-    resources = glob(["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/native-v3/*.json"]),
+    name = "ios_sync_bridge_test",
+    deps = [":ios_sync_test_library"],
     minimum_os_version = "17.0",
-    test_host = ":native_v3_test_host",
+    test_host = ":native_sync_test_host",
     tags = ["manual"],
 )
 

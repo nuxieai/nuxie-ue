@@ -46,11 +46,10 @@ void UNuxieSubsystem::GetIdentity(FNuxieIdentityCompletion Completion) {
 void UNuxieSubsystem::CheckFeature(const FString& FeatureId, const FNuxieFeatureQuery& Query, FNuxieFeatureCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
   FNuxieError Error;
-  if (!Nonempty(FeatureId) || !nuxie::quantity(Query.RequiredBalance)) Error = Invalid(TEXT("A feature ID and required balance between 1 and 2^53-1 are required."));
+  if (!Nonempty(FeatureId) || Query.RequiredBalance < 1 || Query.RequiredBalance > MAX_int32) Error = Invalid(TEXT("A feature ID and positive 32-bit integer required balance are required."));
   else if (!Session) Error = NotConfigured();
   if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieFeatureAccess>::Failure(Error)); }); return; }
-  auto Options = Args(); Options->SetNumberField(TEXT("requiredBalance"), static_cast<double>(Query.RequiredBalance)); Options->SetStringField(TEXT("policy"), Query.Policy == ENuxieFeaturePolicy::Remote ? TEXT("remote") : TEXT("cacheFirst"));
-  if (!Query.EntityId.IsEmpty()) Options->SetStringField(TEXT("entityId"), Query.EntityId);
+  auto Options = Args(); Options->SetNumberField(TEXT("requiredBalance"), static_cast<double>(Query.RequiredBalance)); Options->SetBoolField(TEXT("refresh"), Query.bRefresh);
   auto Arguments = Args(); Arguments->SetStringField(TEXT("featureId"), FeatureId); Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Options));
   Session->Call(TEXT("hasFeature"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
     FNuxieFeatureAccess Access;
@@ -58,20 +57,27 @@ void UNuxieSubsystem::CheckFeature(const FString& FeatureId, const FNuxieFeature
     Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieFeatureAccess>::Success(Access) : TNuxieResult<FNuxieFeatureAccess>::Failure(Failure));
   });
 }
-void UNuxieSubsystem::ConsumeFeature(const FString& FeatureId, const FNuxieFeatureCommand& Command, FNuxieConsumeCompletion Completion) {
+void UNuxieSubsystem::SpendFeature(const FString& FeatureId, const FNuxieSpendCommand& Command, FNuxieSpendCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
   FNuxieError Error;
-  if (!Nonempty(FeatureId) || !Nonempty(Command.OperationId) || !nuxie::quantity(Command.Quantity)) Error = Invalid(TEXT("Feature ID, saved operation ID, and quantity between 1 and 2^53-1 are required."));
+  if (!Nonempty(FeatureId) || !Nonempty(Command.Operation) || Command.Amount < 1 || Command.Amount > MAX_int32) Error = Invalid(TEXT("Feature ID, saved operation ID, and positive 32-bit integer amount are required."));
   else if (!Session) Error = NotConfigured();
-  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieUsageReceipt>::Failure(Error)); }); return; }
-  auto Options = Args(); Options->SetStringField(TEXT("operationId"), Command.OperationId); Options->SetNumberField(TEXT("quantity"), static_cast<double>(Command.Quantity));
-  if (!Command.EntityId.IsEmpty()) Options->SetStringField(TEXT("entityId"), Command.EntityId);
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieSpendResult>::Failure(Error)); }); return; }
+  auto Options = Args(); Options->SetStringField(TEXT("operation"), Command.Operation); Options->SetNumberField(TEXT("amount"), static_cast<double>(Command.Amount));
   auto Arguments = Args(); Arguments->SetStringField(TEXT("featureId"), FeatureId); Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Options));
-  const FString Customer = Session->Identity.CustomerId;
-  Session->Call(TEXT("consumeFeature"), Arguments, true, [Completion, Command, FeatureId, Customer](NuxieWire::FObject Value, FNuxieError Failure) {
-    FNuxieUsageReceipt Receipt;
-    if (Failure.Code == ENuxieErrorCode::None && (!NuxieWire::Receipt(Value, Receipt) || Receipt.CustomerId != Customer || Receipt.FeatureId != FeatureId || Receipt.OperationId != Command.OperationId || Receipt.Quantity != Command.Quantity)) Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Usage receipt does not match the admitted operation."));
-    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieUsageReceipt>::Success(Receipt) : TNuxieResult<FNuxieUsageReceipt>::Failure(Failure));
+  Session->Call(TEXT("spendFeature"), Arguments, true, [Completion, Command, FeatureId](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieSpendResult Result;
+    if (Failure.Code == ENuxieErrorCode::None && (!NuxieWire::SpendResult(Value, Result) || Result.FeatureId != FeatureId || Result.Operation != Command.Operation || Result.Amount != Command.Amount)) Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Spend result does not match the admitted operation."));
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieSpendResult>::Success(Result) : TNuxieResult<FNuxieSpendResult>::Failure(Failure));
+  });
+}
+void UNuxieSubsystem::RefreshFeatures(FNuxieRefreshFeaturesCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  if (!Session) { FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieFeatureCollection>::Failure(NotConfigured())); }); return; }
+  Session->Call(TEXT("refreshFeatures"), Args(), false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieFeatureCollection Features;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::FeatureCollection(Value, Features)) Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid features response."));
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieFeatureCollection>::Success(Features) : TNuxieResult<FNuxieFeatureCollection>::Failure(Failure));
   });
 }
 void UNuxieSubsystem::Trigger(const FString& EventName, const FNuxieProperties& Properties, FNuxieCompletion Completion) {
@@ -83,12 +89,18 @@ void UNuxieSubsystem::Trigger(const FString& EventName, const FNuxieProperties& 
 }
 void UNuxieSubsystem::Dismiss(FNuxieCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion)); if (Session) Session->Call(TEXT("dismiss"), Args(), false, VoidReply(MoveTemp(Completion))); else Fail(Completion, NotConfigured()); }
-void UNuxieSubsystem::SetLocale(const FString& Locale, FNuxieCompletion Completion) {
+void UNuxieSubsystem::Navigate(const FString& Url, FNuxieNavigateCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
-  if (!Session) { Fail(Completion, NotConfigured()); return; }
-  auto Arguments = Args();
-  if (!Locale.IsEmpty()) Arguments->SetStringField(TEXT("locale"), Locale);
-  Session->Call(TEXT("setLocaleIdentifier"), Arguments, false, VoidReply(MoveTemp(Completion)));
+  FNuxieError Error;
+  if (!Nonempty(Url)) Error = Invalid(TEXT("A nonempty navigation URL is required."));
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(Error)); }); return; }
+  auto Arguments = Args(); Arguments->SetStringField(TEXT("url"), Url);
+  Session->Call(TEXT("navigate"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    bool bHandled = false;
+    if (Failure.Code == ENuxieErrorCode::None && (!Value || !Value->TryGetBoolField(TEXT("handled"), bHandled))) Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid navigate response."));
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bHandled) : TNuxieResult<bool>::Failure(Failure));
+  });
 }
 FNuxieStatus UNuxieSubsystem::GetStatus() const { return Session ? Session->Status : FNuxieStatus(); }
 FNuxieFeatureSnapshot UNuxieSubsystem::GetFeatureSnapshot() const { return Session ? Session->Features : FNuxieFeatureSnapshot(); }

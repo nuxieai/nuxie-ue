@@ -12,5 +12,6 @@ public:
   UPROPERTY(Config, EditAnywhere, Category="Nuxie") FString AndroidPublicKey;
   UPROPERTY(Config, EditAnywhere, Category="Nuxie") ENuxieEnvironment Environment = ENuxieEnvironment::Production;
   UPROPERTY(Config, EditAnywhere, Category="Nuxie") ENuxieLogLevel LogLevel = ENuxieLogLevel::Warning;
+  UPROPERTY(Config, EditAnywhere, Category="Nuxie") bool bExperiencesEnabled = true;
   UFUNCTION(BlueprintPure, Category="Nuxie") static FNuxieOptions GetProjectOptions();
 };

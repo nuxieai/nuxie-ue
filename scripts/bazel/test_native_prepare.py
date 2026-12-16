@@ -27,12 +27,17 @@ class NativePreparationTests(unittest.TestCase):
         producer = self.upstream / 'scripts/bazel/sdk.py'
         producer.parent.mkdir(parents=True)
         producer.write_text('''import json
+import os
 from pathlib import Path
 import sys
 args = sys.argv[1:]
 out = Path(args[args.index('--output') + 1])
 out.mkdir(parents=True, exist_ok=True)
-(out / 'invocation.json').write_text(json.dumps(args))
+(out / 'invocation.json').write_text(json.dumps({
+    'args': args,
+    'NUX_RUNTIME_USE_LOCAL': os.environ.get('NUX_RUNTIME_USE_LOCAL'),
+    'NUX_MACHINE_USE_LOCAL': os.environ.get('NUX_MACHINE_USE_LOCAL'),
+}))
 ''')
         (self.upstream / 'SDK.txt').write_text('original SDK source\n')
         self.git('add', '.', cwd=self.upstream)
@@ -49,9 +54,12 @@ out.mkdir(parents=True, exist_ok=True)
         source = self.root / '.native/android'
         self.assertEqual(self.git('rev-parse', 'HEAD', cwd=source).strip(), self.revision)
         output = self.root / '.native/artifacts/android'
-        args = json.loads((output / 'invocation.json').read_text())
+        invocation = json.loads((output / 'invocation.json').read_text())
+        args = invocation['args']
         self.assertIn('0.2.0-' + self.revision, args)
         self.assertIn(str(output), args)
+        self.assertEqual(invocation['NUX_RUNTIME_USE_LOCAL'], '0')
+        self.assertEqual(invocation['NUX_MACHINE_USE_LOCAL'], '0')
         self.assertFalse((self.upstream / '.native').exists())
 
     def test_android_linux_preparation_never_opens_the_apple_checkout(self):

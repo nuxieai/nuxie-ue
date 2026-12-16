@@ -103,7 +103,7 @@ if (!NativeAvailable()) {
   Config->SetStringField(TEXT("apiKey"), Key);
   Config->SetStringField(TEXT("environment"), Options.Environment == ENuxieEnvironment::Development ? TEXT("development") : TEXT("production"));
   Config->SetStringField(TEXT("logLevel"), StaticEnum<ENuxieLogLevel>()->GetNameStringByValue(static_cast<int64>(Options.LogLevel)).ToLower());
-  if (!Options.Locale.IsEmpty()) Config->SetStringField(TEXT("localeIdentifier"), Options.Locale);
+  Config->SetBoolField(TEXT("experiencesEnabled"), Options.bExperiencesEnabled);
   Config->SetStringField(TEXT("purchaseHandlingMode"), External ? TEXT("observer") : TEXT("full"));
   Config->SetBoolField(TEXT("externalBilling"), External);
 #if PLATFORM_IOS && !UE_BUILD_SHIPPING
@@ -298,7 +298,7 @@ void FNuxieSession::Event(const NuxieWire::FObject& Envelope) {
   if (!Payload || Status.Kind != ENuxieStatusKind::Ready) return;
   if (!NuxieWire::EventMatchesIdentity(Envelope, SessionId, Features.IdentityGeneration, bChangingIdentity)) return;
   if (Name == TEXT("overflow")) {
-    Owner->OnError.Broadcast(NuxieWire::Error(ENuxieErrorCode::Overloaded, TEXT("The native activity buffer overflowed. Some observational events were dropped; replies and checkout requests retain reserved capacity.")));
+    Owner->OnError.Broadcast(NuxieWire::Error(ENuxieErrorCode::Overloaded, TEXT("The native event buffer overflowed. Some observational events were dropped; replies and checkout requests retain reserved capacity.")));
   } else if (Name == TEXT("features")) {
     FNuxieFeatureSnapshot Next;
     if (bChangingIdentity || !NuxieWire::Snapshot(Payload, Next) || Next.IdentityGeneration != Features.IdentityGeneration) return;
@@ -306,17 +306,10 @@ void FNuxieSession::Event(const NuxieWire::FObject& Envelope) {
     const auto Previous = nuxie::counter(TCHAR_TO_UTF8(*Features.Revision));
     if (!Revision || !Previous || *Revision <= *Previous) return;
     Next.CustomerId = Identity.CustomerId; Features = MoveTemp(Next); PublishFeatures();
-  } else if (Name == TEXT("activity")) {
-    FNuxieActivity Activity; double Timestamp, Received;
-    if (!Payload->TryGetStringField(TEXT("id"), Activity.Id) || !Payload->TryGetStringField(TEXT("name"), Activity.Name) || !Payload->TryGetNumberField(TEXT("timestampMs"), Timestamp) || !Payload->TryGetNumberField(TEXT("receivedAtMs"), Received) || !FMath::IsFinite(Timestamp) || !FMath::IsFinite(Received) || FMath::Abs(Timestamp) > 9007199254740991.0 || FMath::Abs(Received) > 9007199254740991.0) return;
-    Activity.TimestampMs = static_cast<int64>(Timestamp); Activity.ReceivedAtMs = static_cast<int64>(Received);
-    if (!NuxieWire::Scalars(Child(Payload, TEXT("properties")), Activity.Properties)) { Owner->OnError.Broadcast(InvalidResponse()); return; }
-    Owner->OnActivity.Broadcast(Activity);
   } else if (Name == TEXT("appAction")) {
     FNuxieAppAction Action;
     auto Experience = Child(Payload, TEXT("experience"));
     if (!Payload->TryGetStringField(TEXT("name"), Action.Name) || !Experience || !Experience->TryGetStringField(TEXT("experienceId"), Action.Experience.ExperienceId)) return;
-    Action.Experience.bHasJourneyId = Experience->TryGetStringField(TEXT("journeyId"), Action.Experience.JourneyId);
     Action.Experience.bHasExperienceVersion = Experience->TryGetStringField(TEXT("experienceVersion"), Action.Experience.ExperienceVersion);
     auto Data = Child(Payload, TEXT("payload")); FString Error;
     Action.bHasPayload = Data.IsValid();

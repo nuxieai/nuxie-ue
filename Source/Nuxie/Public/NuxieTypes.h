@@ -18,12 +18,6 @@ UENUM(BlueprintType)
 enum class ENuxieFeatureStateKind : uint8 { Unknown, Reconciling, Ready };
 
 UENUM(BlueprintType)
-enum class ENuxieFeatureType : uint8 { Boolean, Metered, CreditSystem };
-
-UENUM(BlueprintType)
-enum class ENuxieFeaturePolicy : uint8 { CacheFirst, Remote };
-
-UENUM(BlueprintType)
 enum class ENuxieErrorCode : uint8 { None, UnsupportedPlatform, InvalidArgument, NotConfigured, AlreadyConfigured, LifecycleBusy, IdentityChanged, SessionInUse, SDKShutdown, OperationTimeout, InvalidResponse, IncompatibleBridge, NativeError, Overloaded };
 
 UENUM(BlueprintType)
@@ -89,7 +83,7 @@ struct NUXIE_API FNuxieOptions
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") FString AndroidPublicKey;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieEnvironment Environment = ENuxieEnvironment::Production;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieLogLevel LogLevel = ENuxieLogLevel::Warning;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") FString Locale;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") bool bExperiencesEnabled = true;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieBillingMode BillingMode = ENuxieBillingMode::Native;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") TObjectPtr<UObject> ExternalController = nullptr;
 };
@@ -115,11 +109,16 @@ USTRUCT(BlueprintType)
 struct NUXIE_API FNuxieFeatureAccess
 {
   GENERATED_BODY()
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString FeatureId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bAllowed = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bIsMetered = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bUnlimited = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasBalance = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") double Balance = 0.0;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") ENuxieFeatureType Type = ENuxieFeatureType::Boolean;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 Balance = 0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasEndsAt = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 EndsAtMs = 0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasStaleAt = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 StaleAtMs = 0;
 };
 
 USTRUCT(BlueprintType)
@@ -147,40 +146,40 @@ struct NUXIE_API FNuxieFeatureSnapshot
 };
 
 USTRUCT(BlueprintType)
+struct NUXIE_API FNuxieFeatureCollection
+{
+  GENERATED_BODY()
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") TMap<FString, FNuxieFeatureAccess> All;
+};
+
+USTRUCT(BlueprintType)
 struct NUXIE_API FNuxieFeatureQuery
 {
   GENERATED_BODY()
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") FString EntityId;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") int64 RequiredBalance = 1;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieFeaturePolicy Policy = ENuxieFeaturePolicy::CacheFirst;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") bool bRefresh = false;
 };
 
 USTRUCT(BlueprintType)
-struct NUXIE_API FNuxieFeatureCommand
+struct NUXIE_API FNuxieSpendCommand
 {
   GENERATED_BODY()
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") FString OperationId;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") int64 Quantity = 1;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") FString EntityId;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") FString Operation;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") int64 Amount = 1;
 };
 
 USTRUCT(BlueprintType)
-struct NUXIE_API FNuxieUsageReceipt
+struct NUXIE_API FNuxieSpendResult
 {
   GENERATED_BODY()
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString CustomerId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString FeatureId;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString OperationId;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 Quantity = 0;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasOccurredAt = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 OccurredAtMs = 0;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bAccepted = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString Code;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasBalance = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") double Balance = 0.0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString Operation;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 Amount = 0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bSpent = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasReason = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString Reason;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 Balance = 0;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bUnlimited = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bActive = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bIdempotentReplay = false;
 };
 
 USTRUCT(BlueprintType)
@@ -190,8 +189,6 @@ struct NUXIE_API FNuxieExperienceContext
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString ExperienceId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasExperienceVersion = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString ExperienceVersion;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasJourneyId = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString JourneyId;
 };
 
 UENUM(BlueprintType)
@@ -204,17 +201,6 @@ struct NUXIE_API FNuxieScalar {
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 Integer = 0;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") double Number = 0;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool Boolean = false;
-};
-
-USTRUCT(BlueprintType)
-struct NUXIE_API FNuxieActivity
-{
-  GENERATED_BODY()
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString Id;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString Name;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 TimestampMs = 0;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") int64 ReceivedAtMs = 0;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie") TMap<FString, FNuxieScalar> Properties;
 };
 
 USTRUCT(BlueprintType)
@@ -255,6 +241,7 @@ struct NUXIE_API FNuxieStoreProduct
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString Platform;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString ProductId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString StoreProductId;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasPlacementId = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString PlacementId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") bool bHasDisplayName = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie") FString DisplayName;
@@ -305,4 +292,6 @@ struct FNuxieResult
 using FNuxieCompletion = TDelegate<void(const FNuxieResult&)>;
 using FNuxieIdentityCompletion = TDelegate<void(const TNuxieResult<FNuxieIdentity>&)>;
 using FNuxieFeatureCompletion = TDelegate<void(const TNuxieResult<FNuxieFeatureAccess>&)>;
-using FNuxieConsumeCompletion = TDelegate<void(const TNuxieResult<FNuxieUsageReceipt>&)>;
+using FNuxieSpendCompletion = TDelegate<void(const TNuxieResult<FNuxieSpendResult>&)>;
+using FNuxieRefreshFeaturesCompletion = TDelegate<void(const TNuxieResult<FNuxieFeatureCollection>&)>;
+using FNuxieNavigateCompletion = TDelegate<void(const TNuxieResult<bool>&)>;

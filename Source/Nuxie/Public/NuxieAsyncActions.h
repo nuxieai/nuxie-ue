@@ -7,7 +7,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNuxieAsyncSuccess);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieAsyncFailure, const FNuxieError&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieIdentitySuccess, const FNuxieIdentity&, Identity);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieFeatureSuccess, const FNuxieFeatureAccess&, Access);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieConsumeSuccess, const FNuxieUsageReceipt&, Receipt);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieSpendSuccess, const FNuxieSpendResult&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieRefreshFeaturesSuccess, const FNuxieFeatureCollection&, Features);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieNavigateSuccess, bool, bHandled);
 
 UCLASS()
 class NUXIE_API UNuxieConfigureAsyncAction : public UBlueprintAsyncActionBase {
@@ -99,19 +101,33 @@ private:
 };
 
 UCLASS()
-class NUXIE_API UNuxieConsumeFeatureAsyncAction : public UBlueprintAsyncActionBase {
+class NUXIE_API UNuxieSpendFeatureAsyncAction : public UBlueprintAsyncActionBase {
   GENERATED_BODY()
 public:
-  UPROPERTY(BlueprintAssignable) FNuxieConsumeSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieSpendSuccess Success;
   UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
-  UFUNCTION(BlueprintCallable, Category="Nuxie", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="ConsumeFeature (Nuxie)"))
-  static UNuxieConsumeFeatureAsyncAction* ConsumeFeature(UObject* WorldContextObject, const FString& FeatureId, const FNuxieFeatureCommand& Command);
+  UFUNCTION(BlueprintCallable, Category="Nuxie", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="SpendFeature (Nuxie)"))
+  static UNuxieSpendFeatureAsyncAction* SpendFeature(UObject* WorldContextObject, const FString& FeatureId, const FNuxieSpendCommand& Command);
   void Activate() override;
 private:
   UPROPERTY() TObjectPtr<UObject> Context;
   bool bActivated = false;
   UPROPERTY() FString FeatureId;
-  UPROPERTY() FNuxieFeatureCommand Command;
+  UPROPERTY() FNuxieSpendCommand Command;
+};
+
+UCLASS()
+class NUXIE_API UNuxieRefreshFeaturesAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieRefreshFeaturesSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="RefreshFeatures (Nuxie)"))
+  static UNuxieRefreshFeaturesAsyncAction* RefreshFeatures(UObject* WorldContextObject);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
 };
 
 UCLASS()
@@ -145,16 +161,16 @@ private:
 };
 
 UCLASS()
-class NUXIE_API UNuxieSetLocaleAsyncAction : public UBlueprintAsyncActionBase {
+class NUXIE_API UNuxieNavigateAsyncAction : public UBlueprintAsyncActionBase {
   GENERATED_BODY()
 public:
-  UPROPERTY(BlueprintAssignable) FNuxieAsyncSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieNavigateSuccess Success;
   UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
-  UFUNCTION(BlueprintCallable, Category="Nuxie", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="SetLocale (Nuxie)"))
-  static UNuxieSetLocaleAsyncAction* SetLocale(UObject* WorldContextObject, const FString& Locale);
+  UFUNCTION(BlueprintCallable, Category="Nuxie", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="Navigate (Nuxie)"))
+  static UNuxieNavigateAsyncAction* Navigate(UObject* WorldContextObject, const FString& Url);
   void Activate() override;
 private:
   UPROPERTY() TObjectPtr<UObject> Context;
   bool bActivated = false;
-  UPROPERTY() FString Locale;
+  UPROPERTY() FString Url;
 };

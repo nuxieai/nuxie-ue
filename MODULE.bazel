@@ -1,4 +1,4 @@
-module(name = "nuxie_ue", version = "1.0.0")
+module(name = "nuxie_ue", version = "0.11.0")
 
 bazel_dep(name = "platforms", version = "1.0.0")
 bazel_dep(name = "apple_support", version = "2.8.0")
@@ -48,6 +48,26 @@ register_toolchains("@androidsdk//:sdk-toolchain", "@androidsdk//:all")
 
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 # Match the native SDK's resource-tool classpath without changing SDK Maven APIs.
+maven.install(
+    name = "rules_android_maven",
+    aar_import_bzl_label = "@rules_android//rules:rules.bzl",
+    known_contributing_modules = ["nuxie_ue", "rules_android"],
+    repositories = [
+        "https://maven.google.com",
+        "https://maven-central.storage-download.googleapis.com/maven2",
+    ],
+    use_starlark_android_rules = True,
+)
+maven.install(
+    name = "android_ide_common_30_1_3",
+    aar_import_bzl_label = "@rules_android//rules:rules.bzl",
+    known_contributing_modules = ["nuxie_ue", "rules_android"],
+    repositories = [
+        "https://maven.google.com",
+        "https://maven-central.storage-download.googleapis.com/maven2",
+    ],
+    use_starlark_android_rules = True,
+)
 use_repo(maven, "rules_android_maven")
 maven.override(
     name = "android_ide_common_30_1_3",
@@ -78,7 +98,7 @@ maven.install(
         "junit:junit:4.13.2",
         "org.robolectric:robolectric:4.14.1",
     ],
-    repositories = ["https://dl.google.com/dl/android/maven2", "https://repo.maven.apache.org/maven2"],
+    repositories = ["https://dl.google.com/dl/android/maven2", "https://maven-central.storage-download.googleapis.com/maven2"],
     aar_import_bzl_label = "@rules_android//android:rules.bzl",
     use_starlark_android_rules = True,
     version_conflict_policy = "pinned",

@@ -33,31 +33,49 @@ FNuxieError NativeError(const FObject& Value) {
   else if (Code==TEXT("sessionExpired")) Kind=ENuxieErrorCode::SDKShutdown;
   return Error(Kind,Message,Code);
 }
-static bool NullableNumber(const FObject& V,const TCHAR* Key,bool& Present,double& Number) {
-  auto Found=V->Values.Find(Key); if(!Found) return false;
-  Present=(*Found)->Type!=EJson::Null;
-  return !Present || ((*Found)->TryGetNumber(Number) && FMath::IsFinite(Number));
-}
 static bool Integer(const FObject& V,const TCHAR* Key,int64& Out,bool Positive=false) {
   double N; if(!V->TryGetNumberField(Key,N)||!FMath::IsFinite(N)||N!=FMath::FloorToDouble(N)||FMath::Abs(N)>9007199254740991.0||(Positive&&N<=0))return false;
   Out=static_cast<int64>(N); return true;
 }
+static bool NullableInteger(const FObject& V,const TCHAR* Key,bool& Present,int64& Out) {
+  auto Found=V->Values.Find(Key); if(!Found) return false;
+  Present=(*Found)->Type!=EJson::Null;
+  if(!Present) { Out=0; return true; }
+  return Integer(V,Key,Out);
+}
+static bool NullableString(const FObject& V,const TCHAR* Key,bool& Present,FString& Out) {
+  auto Found=V->Values.Find(Key); if(!Found) return false;
+  Present=(*Found)->Type!=EJson::Null;
+  if(!Present) { Out.Reset(); return true; }
+  return (*Found)->TryGetString(Out);
+}
 bool Access(const FObject& V,FNuxieFeatureAccess& Out) {
-  FString Type;
-  if(!V||!V->TryGetBoolField(TEXT("allowed"),Out.bAllowed)||!V->TryGetBoolField(TEXT("unlimited"),Out.bUnlimited)||!NullableNumber(V,TEXT("balance"),Out.bHasBalance,Out.Balance)||!V->TryGetStringField(TEXT("type"),Type))return false;
-  if(Type==TEXT("boolean"))Out.Type=ENuxieFeatureType::Boolean;
-  else if(Type==TEXT("metered"))Out.Type=ENuxieFeatureType::Metered;
-  else if(Type==TEXT("creditSystem"))Out.Type=ENuxieFeatureType::CreditSystem;
-  else return false;
-  return true;
+  return V&&V->TryGetStringField(TEXT("featureId"),Out.FeatureId)&&!Out.FeatureId.IsEmpty()
+    &&V->TryGetBoolField(TEXT("allowed"),Out.bAllowed)
+    &&V->TryGetBoolField(TEXT("isMetered"),Out.bIsMetered)
+    &&V->TryGetBoolField(TEXT("unlimited"),Out.bUnlimited)
+    &&NullableInteger(V,TEXT("balance"),Out.bHasBalance,Out.Balance)
+    &&NullableInteger(V,TEXT("endsAtMs"),Out.bHasEndsAt,Out.EndsAtMs)
+    &&NullableInteger(V,TEXT("staleAtMs"),Out.bHasStaleAt,Out.StaleAtMs);
 }
 bool Identity(const FObject& V,FNuxieIdentity& Out) {
   return V&&V->TryGetStringField(TEXT("distinctId"),Out.CustomerId)&&!Out.CustomerId.IsEmpty()&&V->TryGetStringField(TEXT("anonymousId"),Out.AnonymousId)&&V->TryGetBoolField(TEXT("isIdentified"),Out.bIdentified);
 }
-bool Receipt(const FObject& V,FNuxieUsageReceipt& Out) {
-  double Time=0;
-  if(!V||!V->TryGetStringField(TEXT("customerId"),Out.CustomerId)||Out.CustomerId.IsEmpty()||!V->TryGetStringField(TEXT("featureId"),Out.FeatureId)||!V->TryGetStringField(TEXT("operationId"),Out.OperationId)||!Integer(V,TEXT("quantity"),Out.Quantity,true)||!V->TryGetBoolField(TEXT("accepted"),Out.bAccepted)||!V->TryGetStringField(TEXT("code"),Out.Code)||!NullableNumber(V,TEXT("balance"),Out.bHasBalance,Out.Balance)||!NullableNumber(V,TEXT("occurredAtMs"),Out.bHasOccurredAt,Time)||!V->TryGetBoolField(TEXT("unlimited"),Out.bUnlimited)||!V->TryGetBoolField(TEXT("active"),Out.bActive)||!V->TryGetBoolField(TEXT("idempotentReplay"),Out.bIdempotentReplay))return false;
-  return !Out.bHasOccurredAt || Integer(V,TEXT("occurredAtMs"),Out.OccurredAtMs);
+bool SpendResult(const FObject& V,FNuxieSpendResult& Out) {
+  return V&&V->TryGetStringField(TEXT("featureId"),Out.FeatureId)&&!Out.FeatureId.IsEmpty()
+    &&V->TryGetStringField(TEXT("operation"),Out.Operation)&&!Out.Operation.IsEmpty()
+    &&Integer(V,TEXT("amount"),Out.Amount,true)
+    &&V->TryGetBoolField(TEXT("spent"),Out.bSpent)
+    &&NullableString(V,TEXT("reason"),Out.bHasReason,Out.Reason)
+    &&Integer(V,TEXT("balance"),Out.Balance)
+    &&V->TryGetBoolField(TEXT("unlimited"),Out.bUnlimited);
+}
+bool FeatureCollection(const FObject& V,FNuxieFeatureCollection& Out) {
+  const FObject* All=nullptr;
+  if(!V||!V->TryGetObjectField(TEXT("all"),All))return false;
+  Out.All.Empty();
+  for(const auto& Pair:(*All)->Values) { FNuxieFeatureAccess A; const FObject* Obj=nullptr; if(!Pair.Value->TryGetObject(Obj)||!Access(*Obj,A))return false; Out.All.Add(FString(Pair.Key.ToView()),A); }
+  return true;
 }
 bool Snapshot(const FObject& V,FNuxieFeatureSnapshot& Out) {
   FString State; const FObject* All=nullptr;
@@ -98,9 +116,9 @@ static bool OptionalString(const FObject& Object, const TCHAR* Key, bool& Presen
   return !Present || (*Value)->TryGetString(String);
 }
 bool Product(const FObject& V, FNuxieStoreProduct& P) {
-  if (!V || !V->TryGetStringField(TEXT("platform"), P.Platform) || (P.Platform != TEXT("ios") && P.Platform != TEXT("android")) || !V->TryGetStringField(TEXT("productId"), P.ProductId) || P.ProductId.IsEmpty() || !V->TryGetStringField(TEXT("storeProductId"), P.StoreProductId) || P.StoreProductId.IsEmpty() || !V->TryGetStringField(TEXT("placementId"), P.PlacementId)) return false;
+  if (!V || !V->TryGetStringField(TEXT("platform"), P.Platform) || (P.Platform != TEXT("ios") && P.Platform != TEXT("android")) || !V->TryGetStringField(TEXT("productId"), P.ProductId) || P.ProductId.IsEmpty() || !V->TryGetStringField(TEXT("storeProductId"), P.StoreProductId) || P.StoreProductId.IsEmpty()) return false;
 #define FIELD(Key, Field) if (!OptionalString(V, TEXT(Key), P.bHas##Field, P.Field)) return false
-  FIELD("displayName", DisplayName); FIELD("description", Description); FIELD("displayPrice", DisplayPrice); FIELD("productType", ProductType);
+  FIELD("placementId", PlacementId); FIELD("displayName", DisplayName); FIELD("description", Description); FIELD("displayPrice", DisplayPrice); FIELD("productType", ProductType);
   FIELD("period", Period); FIELD("billingPlan", BillingPlan); FIELD("eligibilityJws", EligibilityJws); FIELD("basePlanId", BasePlanId); FIELD("purchaseOptionId", PurchaseOptionId); FIELD("offerId", OfferId);
 #undef FIELD
   const auto* Period = V->Values.Find(TEXT("periodCount"));

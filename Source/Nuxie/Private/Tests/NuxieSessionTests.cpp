@@ -14,8 +14,7 @@ struct FNativeFixture {
   int32 Configures = 0;
   int32 Shutdowns = 0;
   FString HeldQuery;
-  FString HeldConsume;
-  FString ConsumingCustomer;
+  FString HeldSpend;
   FString Session;
   FObject Object() { return MakeShared<FJsonObject>(); }
   FObject Identity() { auto V = Object(); V->SetStringField(TEXT("distinctId"), Customer); V->SetStringField(TEXT("anonymousId"), TEXT("anonymous")); V->SetBoolField(TEXT("isIdentified"), Customer == TEXT("alice")); return V; }
@@ -30,12 +29,14 @@ struct FNativeFixture {
       ++Generation; Customer = Method == TEXT("identify") ? Args->GetStringField(TEXT("customerId")) : TEXT("rotated");
       auto R = Object(); R->SetObjectField(TEXT("identity"), Identity()); R->SetObjectField(TEXT("snapshot"), Snapshot()); Reply(Id, R);
     } else if (Method == TEXT("hasFeature")) HeldQuery = Id;
-    else if (Method == TEXT("consumeFeature")) { HeldConsume = Id; ConsumingCustomer = Customer; }
+    else if (Method == TEXT("spendFeature")) HeldSpend = Id;
+    else if (Method == TEXT("refreshFeatures")) Reply(Id, NuxieWire::Object(TEXT("{\"all\":{\"energy\":{\"featureId\":\"energy\",\"allowed\":true,\"isMetered\":true,\"unlimited\":false,\"balance\":2,\"endsAtMs\":null,\"staleAtMs\":null}}}")));
+    else if (Method == TEXT("navigate")) Reply(Id, NuxieWire::Object(TEXT("{\"handled\":true}")));
     else if (Method == TEXT("getIdentity")) Reply(Id, Identity());
     else { if (Method == TEXT("shutdown")) ++Shutdowns; Reply(Id, nullptr); }
   }
-  void ReleaseQuery() { Reply(HeldQuery, NuxieWire::Object(TEXT("{\"allowed\":true,\"unlimited\":false,\"balance\":2,\"type\":\"metered\"}"))); }
-  void ReleaseConsume() { auto R = NuxieWire::Object(TEXT("{\"featureId\":\"energy\",\"operationId\":\"saved\",\"quantity\":1,\"occurredAtMs\":null,\"accepted\":true,\"code\":\"accepted\",\"balance\":0,\"unlimited\":false,\"active\":true,\"idempotentReplay\":false}")); R->SetStringField(TEXT("customerId"), ConsumingCustomer); Reply(HeldConsume, R); }
+  void ReleaseQuery() { Reply(HeldQuery, NuxieWire::Object(TEXT("{\"featureId\":\"energy\",\"allowed\":true,\"isMetered\":true,\"unlimited\":false,\"balance\":2,\"endsAtMs\":null,\"staleAtMs\":null}"))); }
+  void ReleaseSpend() { Reply(HeldSpend, NuxieWire::Object(TEXT("{\"featureId\":\"energy\",\"operation\":\"saved\",\"amount\":1,\"spent\":true,\"reason\":null,\"balance\":0,\"unlimited\":false}"))); }
 };
 class FFixtureTransport : public INuxieNativeTransport {
   TSharedRef<FNativeFixture> Fixture;
@@ -75,10 +76,10 @@ public:
     } else if (Phase == 2 && bIdentified) { Fixture->ReleaseQuery(); Phase = 3; }
     else if (Phase == 3 && bQueryFinished) {
       Test->TestEqual(TEXT("snapshot customer adopted atomically"), A->GetFeatureSnapshot().CustomerId, FString(TEXT("alice")));
-      FNuxieFeatureCommand Command; Command.OperationId = TEXT("saved");
-      A->ConsumeFeature(TEXT("energy"), Command, FNuxieConsumeCompletion::CreateLambda([this](const TNuxieResult<FNuxieUsageReceipt>& R) { Test->TestTrue(TEXT("admitted original-customer receipt survives reset"), R.IsSuccess()); if (R.IsSuccess()) { Test->TestEqual(TEXT("receipt owner is original"), R.GetValue().CustomerId, FString(TEXT("alice"))); Test->TestTrue(TEXT("last unit accepted"), R.GetValue().bAccepted); } bConsumed = true; }));
+      FNuxieSpendCommand Command; Command.Operation = TEXT("saved"); Command.Amount = 1;
+      A->SpendFeature(TEXT("energy"), Command, FNuxieSpendCompletion::CreateLambda([this](const TNuxieResult<FNuxieSpendResult>& R) { Test->TestTrue(TEXT("admitted original-customer spend result survives reset"), R.IsSuccess()); if (R.IsSuccess()) { Test->TestEqual(TEXT("spend operation preserved"), R.GetValue().Operation, FString(TEXT("saved"))); Test->TestTrue(TEXT("last unit spent"), R.GetValue().bSpent); Test->TestEqual(TEXT("remaining balance zero"), R.GetValue().Balance, int64(0)); } bConsumed = true; }));
       A->Reset(FNuxieCompletion::CreateLambda([this](const FNuxieResult& R) { Test->TestTrue(TEXT("reset succeeds"), R.IsSuccess()); bReset = true; })); Phase = 4;
-    } else if (Phase == 4 && bReset) { Fixture->ReleaseConsume(); Phase = 5; }
+    } else if (Phase == 4 && bReset) { Fixture->ReleaseSpend(); Phase = 5; }
     else if (Phase == 5 && bConsumed) {
       Test->TestEqual(TEXT("receipt does not replace new customer state"), A->GetFeatureSnapshot().CustomerId, FString(TEXT("rotated")));
       A->CheckFeature(TEXT("energy"), FNuxieFeatureQuery(), FNuxieFeatureCompletion::CreateLambda([this](const TNuxieResult<FNuxieFeatureAccess>& R) { Test->TestTrue(TEXT("missing native reply times out"), !R.IsSuccess() && R.GetError().Code == ENuxieErrorCode::OperationTimeout); bTimedOut = true; }));
