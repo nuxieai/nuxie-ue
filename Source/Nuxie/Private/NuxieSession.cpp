@@ -55,6 +55,106 @@ NuxieWire::FObject Child(const NuxieWire::FObject& Object, const FString& Key) {
 }
 FNuxieError InvalidResponse() { return NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("The native bridge returned an invalid response.")); }
 FNuxieResult Result(FNuxieError Error) { FNuxieResult Value; Value.Error = MoveTemp(Error); return Value; }
+struct FPreConfigUrlCheck {
+  FNuxieWebClaimCheckCompletion Completion;
+  double Elapsed = 0.0;
+};
+struct FPreConfigUrlDispatcher {
+  TUniquePtr<INuxieNativeTransport> Transport;
+  FTSTicker::FDelegateHandle Ticker;
+  TMap<FString, FPreConfigUrlCheck> Pending;
+
+  static void DeliverReply(const FNuxieWebClaimCheckCompletion& Completion, NuxieWire::FObject Value, FNuxieError Failure) {
+    bool bCanHandle = false;
+    if (Failure.Code == ENuxieErrorCode::None && (!Value || !Value->TryGetBoolField(TEXT("canHandle"), bCanHandle))) {
+      Failure = InvalidResponse();
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bCanHandle) : TNuxieResult<bool>::Failure(Failure));
+  }
+
+  void StopIfIdle() {
+    if (!Pending.IsEmpty()) return;
+    if (Ticker.IsValid()) {
+      FTSTicker::GetCoreTicker().RemoveTicker(Ticker);
+      Ticker.Reset();
+    }
+    Transport.Reset();
+  }
+
+  bool Tick(float Delta) {
+    FString Message;
+    for (int32 Count = 0; Count < 256 && Transport && Transport->Poll(Message); ++Count) {
+      auto Env = NuxieWire::Object(Message);
+      FString Id;
+      FPreConfigUrlCheck Found;
+      if (Env && Env->TryGetStringField(TEXT("requestId"), Id) && Pending.RemoveAndCopyValue(Id, Found)) {
+        auto Err = Child(Env, TEXT("error"));
+        FString Json;
+        auto Val = Env->TryGetStringField(TEXT("result"), Json) ? NuxieWire::Object(Json) : nullptr;
+        DeliverReply(Found.Completion, Val, Err ? NuxieWire::NativeError(Err) : FNuxieError());
+      }
+    }
+    const double Step = FMath::Min(static_cast<double>(Delta), 1.0);
+    TArray<FString> Expired;
+    for (auto& Pair : Pending) {
+      Pair.Value.Elapsed += Step;
+      if (Pair.Value.Elapsed >= 10.0) Expired.Add(Pair.Key);
+    }
+    for (const auto& Id : Expired) {
+      FPreConfigUrlCheck Found;
+      if (Pending.RemoveAndCopyValue(Id, Found)) {
+        Found.Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::OperationTimeout, TEXT("The web claim URL check timed out."))));
+      }
+    }
+    if (Pending.IsEmpty()) {
+      Ticker.Reset();
+      Transport.Reset();
+      return false;
+    }
+    return true;
+  }
+
+  void Submit(const NuxieWire::FObject& Arguments, FNuxieWebClaimCheckCompletion Completion) {
+    if (Pending.Num() >= 64) {
+      FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::Overloaded, TEXT("Native admission is full. Wait for a completion before retrying.")))); });
+      return;
+    }
+    if (!Transport) Transport = TransportForSession();
+    if (!Transport || Transport->ContractVersion() != 1) {
+      StopIfIdle();
+      FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::IncompatibleBridge, TEXT("Prepare and package native artifacts matching this SDK.")))); });
+      return;
+    }
+    const FString Id = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);
+    auto Envelope = Empty();
+    Envelope->SetStringField(TEXT("requestId"), Id);
+    Envelope->SetStringField(TEXT("method"), TEXT("canHandleWebClaimUrl"));
+    Envelope->SetObjectField(TEXT("arguments"), Arguments);
+    if (!Transport->Submit(NuxieWire::Json(Envelope))) {
+      StopIfIdle();
+      FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::NativeError, TEXT("Native dispatch failed.")))); });
+      return;
+    }
+    Pending.Add(Id, FPreConfigUrlCheck{MoveTemp(Completion), 0.0});
+    if (!Ticker.IsValid()) {
+      Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this](float Delta) { return Tick(Delta); }));
+    }
+  }
+
+  void ResetAll() {
+    if (Ticker.IsValid()) {
+      FTSTicker::GetCoreTicker().RemoveTicker(Ticker);
+      Ticker.Reset();
+    }
+    auto Remaining = MoveTemp(Pending);
+    Pending.Empty();
+    Transport.Reset();
+    for (auto& Pair : Remaining) {
+      Pair.Value.Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::SDKShutdown, TEXT("The SDK transport was reset."))));
+    }
+  }
+};
+FPreConfigUrlDispatcher PreConfigUrlDispatcher;
 }
 FNuxieSession::FNuxieSession(UNuxieSubsystem* InOwner) : Owner(InOwner), Transport(TransportForSession()), SessionId(FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens)) {}
 FNuxieSession::~FNuxieSession() {
@@ -129,6 +229,21 @@ if (!NativeAvailable()) {
     Defer([Completion]() { Completion.ExecuteIfBound(Result(NuxieWire::Error(ENuxieErrorCode::IncompatibleBridge, TEXT("Prepare and package native artifacts matching this SDK.")))); }); return;
   }
   NativeOwner = Self; InOwner->Session = Self;
+  // Transfer any in-flight pre-configuration URL checks to the session's single poller
+  // before starting Tick so no native outbox replies are consumed by competing tickers.
+  if (PreConfigUrlDispatcher.Ticker.IsValid()) {
+    FTSTicker::GetCoreTicker().RemoveTicker(PreConfigUrlDispatcher.Ticker);
+    PreConfigUrlDispatcher.Ticker.Reset();
+  }
+  PreConfigUrlDispatcher.Transport.Reset();
+  auto HandedOff = MoveTemp(PreConfigUrlDispatcher.Pending);
+  PreConfigUrlDispatcher.Pending.Empty();
+  for (auto& Pair : HandedOff) {
+    const double Remaining = FMath::Max(1.0, 10.0 - Pair.Value.Elapsed);
+    Self->AdoptPendingReply(Pair.Key, [Completion = MoveTemp(Pair.Value.Completion)](NuxieWire::FObject Value, FNuxieError Error) {
+      FPreConfigUrlDispatcher::DeliverReply(Completion, Value, Error);
+    }, Remaining);
+  }
   InOwner->PurchaseController = External ? Options.ExternalController : nullptr;
   Self->Controller = Options.ExternalController;
   Self->Configuration = Configuration;
@@ -181,6 +296,10 @@ void FNuxieSession::Call(const FString& Method, NuxieWire::FObject Arguments, bo
   else if (bChangingIdentity) Error = NuxieWire::Error(ENuxieErrorCode::LifecycleBusy, TEXT("Wait for the identity change to finish."));
   if (Error.Code != ENuxieErrorCode::None) { Defer([Reply = MoveTemp(Reply), Error]() mutable { Reply(nullptr, Error); }); return; }
   Send(Method, Arguments, bDurable, MoveTemp(Reply));
+}
+void FNuxieSession::AdoptPendingReply(const FString& Id, FReply Reply, double TimeoutSeconds) {
+  Ledger.admit(TCHAR_TO_UTF8(*Id), {IdentityEpoch, true, ActiveTime + TimeoutSeconds});
+  Replies.Add(Id, MoveTemp(Reply));
 }
 void FNuxieSession::Finish(const FString& Id, NuxieWire::FObject Value, FNuxieError Error) {
   auto Request = Ledger.take(TCHAR_TO_UTF8(*Id));
@@ -266,54 +385,16 @@ void FNuxieSession::CanHandleWebClaimUrl(const FString& Url, const FString& Clai
   Arguments->SetStringField(TEXT("url"), Url);
   Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Opts));
   if (NativeOwner) {
-    NativeOwner->Send(TEXT("canHandleWebClaimUrl"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Error) {
-      bool bCanHandle = false;
-      if (Error.Code == ENuxieErrorCode::None && (!Value || !Value->TryGetBoolField(TEXT("canHandle"), bCanHandle))) Error = InvalidResponse();
-      Completion.ExecuteIfBound(Error.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bCanHandle) : TNuxieResult<bool>::Failure(Error));
+    if (NativeOwner->Status.Kind == ENuxieStatusKind::ShuttingDown || !NativeOwner->Owner.IsValid()) {
+      Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::SDKShutdown, TEXT("The SDK is shutting down.")))); });
+      return;
+    }
+    NativeOwner->Send(TEXT("canHandleWebClaimUrl"), Arguments, true, [Completion](NuxieWire::FObject Value, FNuxieError Error) {
+      FPreConfigUrlDispatcher::DeliverReply(Completion, Value, Error);
     });
     return;
   }
-  struct FOneShotState {
-    TUniquePtr<INuxieNativeTransport> Transport;
-    FString RequestId;
-    FNuxieWebClaimCheckCompletion Completion;
-    double Elapsed = 0.0;
-  };
-  auto State = MakeShared<FOneShotState>();
-  State->Transport = TransportForSession();
-  State->RequestId = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);
-  State->Completion = MoveTemp(Completion);
-  auto Envelope = Empty();
-  Envelope->SetStringField(TEXT("requestId"), State->RequestId);
-  Envelope->SetStringField(TEXT("method"), TEXT("canHandleWebClaimUrl"));
-  Envelope->SetObjectField(TEXT("arguments"), Arguments);
-  if (!State->Transport->Submit(NuxieWire::Json(Envelope))) {
-    Defer([Cb = MoveTemp(State->Completion)]() { Cb.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::NativeError, TEXT("Native dispatch failed.")))); });
-    return;
-  }
-  FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([State](float Delta) {
-    FString Message;
-    while (State->Transport && State->Transport->Poll(Message)) {
-      auto Env = NuxieWire::Object(Message);
-      FString Id;
-      if (Env && Env->TryGetStringField(TEXT("requestId"), Id) && Id == State->RequestId) {
-        auto Err = Child(Env, TEXT("error"));
-        FString Json;
-        auto Val = Env->TryGetStringField(TEXT("result"), Json) ? NuxieWire::Object(Json) : nullptr;
-        bool bCanHandle = false;
-        FNuxieError Failure = Err ? NuxieWire::NativeError(Err) : FNuxieError();
-        if (Failure.Code == ENuxieErrorCode::None && (!Val || !Val->TryGetBoolField(TEXT("canHandle"), bCanHandle))) Failure = InvalidResponse();
-        State->Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bCanHandle) : TNuxieResult<bool>::Failure(Failure));
-        return false;
-      }
-    }
-    State->Elapsed += FMath::Min(static_cast<double>(Delta), 1.0);
-    if (State->Elapsed >= 10.0) {
-      State->Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::OperationTimeout, TEXT("The web claim URL check timed out."))));
-      return false;
-    }
-    return true;
-  }));
+  PreConfigUrlDispatcher.Submit(Arguments, MoveTemp(Completion));
 }
 void FNuxieSession::DetachOwner() {
   check(IsInGameThread());
@@ -407,7 +488,9 @@ void FNuxieSession::Event(const NuxieWire::FObject& Envelope) {
 
 #if WITH_DEV_AUTOMATION_TESTS
 void FNuxieSession::SetTestTransport(TFunction<TUniquePtr<INuxieNativeTransport>()> Factory) {
-  check(!NativeOwner); TestTransport = MoveTemp(Factory);
+  check(!NativeOwner);
+  PreConfigUrlDispatcher.ResetAll();
+  TestTransport = MoveTemp(Factory);
 }
 void FNuxieSession::AdvanceTestClock(double Seconds) { check(TestTransport); if (NativeOwner) NativeOwner->ActiveTime += Seconds; }
 #endif

@@ -34,3 +34,16 @@ bool UNuxieBlueprintLibrary::IntegerValue(int64 Integer, FNuxieJsonValue& Value,
   if (Integer < -9007199254740991LL || Integer > 9007199254740991LL) { Error = TEXT("Integer is outside the exact JSON range."); return false; }
   return FNuxieJsonValue::TryParse(FString::Printf(TEXT("%lld"), Integer), Value, Error);
 }
+FNuxieScalar UNuxieBlueprintLibrary::StringScalar(const FString& Value) {
+  FNuxieScalar Scalar; Scalar.Kind = ENuxieScalarKind::String; Scalar.String = Value; return Scalar;
+}
+FNuxieScalar UNuxieBlueprintLibrary::BoolScalar(bool Value) {
+  FNuxieScalar Scalar; Scalar.Kind = ENuxieScalarKind::Boolean; Scalar.Boolean = Value; return Scalar;
+}
+FNuxieScalar UNuxieBlueprintLibrary::IntegerScalar(int64 Value) {
+  FNuxieScalar Scalar; Scalar.Kind = ENuxieScalarKind::Integer; Scalar.Integer = Value; return Scalar;
+}
+bool UNuxieBlueprintLibrary::NumberScalar(double Value, FNuxieScalar& Scalar, FString& Error) {
+  if (!FMath::IsFinite(Value)) { Error = TEXT("Scalar numbers must be finite."); return false; }
+  Scalar = FNuxieScalar(); Scalar.Kind = ENuxieScalarKind::Number; Scalar.Number = Value; Error.Reset(); return true;
+}

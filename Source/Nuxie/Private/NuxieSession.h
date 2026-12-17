@@ -49,6 +49,7 @@ private:
   bool Tick(float Delta);
   bool Send(const FString& Method, NuxieWire::FObject Arguments, bool bDurable, FReply Reply);
   void Finish(const FString& Id, NuxieWire::FObject Value, FNuxieError Error);
+  void AdoptPendingReply(const FString& Id, FReply Reply, double TimeoutSeconds);
   void SetStatus(ENuxieStatusKind Kind, FNuxieError Error = FNuxieError());
   bool AdoptIdentity(const NuxieWire::FObject& Value);
   void Event(const NuxieWire::FObject& Envelope);
