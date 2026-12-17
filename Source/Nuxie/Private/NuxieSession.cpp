@@ -1,5 +1,6 @@
 #include "NuxieSession.h"
 #include "NuxiePurchaseController.h"
+#include "NuxieTransportRouter.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/Guid.h"
 #include "Misc/DateTime.h"
@@ -31,23 +32,8 @@ void ScheduleDeferredTicker() {
   }));
 }
 #if WITH_DEV_AUTOMATION_TESTS
-TFunction<TUniquePtr<INuxieNativeTransport>()> TestTransport;
+bool bTestClockAvailable = false;
 #endif
-bool NativeAvailable() {
-#if (PLATFORM_IOS || PLATFORM_ANDROID) && !UE_SERVER
-  return true;
-#elif WITH_DEV_AUTOMATION_TESTS
-  return static_cast<bool>(TestTransport);
-#else
-  return false;
-#endif
-}
-TUniquePtr<INuxieNativeTransport> TransportForSession() {
-#if WITH_DEV_AUTOMATION_TESTS
-  if (TestTransport) return TestTransport();
-#endif
-  return CreateNuxieNativeTransport();
-}
 NuxieWire::FObject Empty() { return MakeShared<FJsonObject>(); }
 NuxieWire::FObject Child(const NuxieWire::FObject& Object, const FString& Key) {
   const NuxieWire::FObject* Value = nullptr;
@@ -60,7 +46,6 @@ struct FPreConfigUrlCheck {
   double Elapsed = 0.0;
 };
 struct FPreConfigUrlDispatcher {
-  TUniquePtr<INuxieNativeTransport> Transport;
   FTSTicker::FDelegateHandle Ticker;
   TMap<FString, FPreConfigUrlCheck> Pending;
 
@@ -78,22 +63,18 @@ struct FPreConfigUrlDispatcher {
       FTSTicker::GetCoreTicker().RemoveTicker(Ticker);
       Ticker.Reset();
     }
-    Transport.Reset();
+    FNuxieTransportRouter::DetachPreConfig(this);
+  }
+
+  void OnReply(const FString& Id, NuxieWire::FObject Value, FNuxieError Failure) {
+    FPreConfigUrlCheck Found;
+    if (Pending.RemoveAndCopyValue(Id, Found)) {
+      DeliverReply(Found.Completion, Value, MoveTemp(Failure));
+      StopIfIdle();
+    }
   }
 
   bool Tick(float Delta) {
-    FString Message;
-    for (int32 Count = 0; Count < 256 && Transport && Transport->Poll(Message); ++Count) {
-      auto Env = NuxieWire::Object(Message);
-      FString Id;
-      FPreConfigUrlCheck Found;
-      if (Env && Env->TryGetStringField(TEXT("requestId"), Id) && Pending.RemoveAndCopyValue(Id, Found)) {
-        auto Err = Child(Env, TEXT("error"));
-        FString Json;
-        auto Val = Env->TryGetStringField(TEXT("result"), Json) ? NuxieWire::Object(Json) : nullptr;
-        DeliverReply(Found.Completion, Val, Err ? NuxieWire::NativeError(Err) : FNuxieError());
-      }
-    }
     const double Step = FMath::Min(static_cast<double>(Delta), 1.0);
     TArray<FString> Expired;
     for (auto& Pair : Pending) {
@@ -108,7 +89,7 @@ struct FPreConfigUrlDispatcher {
     }
     if (Pending.IsEmpty()) {
       Ticker.Reset();
-      Transport.Reset();
+      FNuxieTransportRouter::DetachPreConfig(this);
       return false;
     }
     return true;
@@ -119,8 +100,7 @@ struct FPreConfigUrlDispatcher {
       FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::Overloaded, TEXT("Native admission is full. Wait for a completion before retrying.")))); });
       return;
     }
-    if (!Transport) Transport = TransportForSession();
-    if (!Transport || Transport->ContractVersion() != 1) {
+    if (!FNuxieTransportRouter::AttachPreConfig(this, [this](const FString& Id, NuxieWire::FObject Value, FNuxieError Error) { OnReply(Id, MoveTemp(Value), MoveTemp(Error)); })) {
       StopIfIdle();
       FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::IncompatibleBridge, TEXT("Prepare and package native artifacts matching this SDK.")))); });
       return;
@@ -130,7 +110,7 @@ struct FPreConfigUrlDispatcher {
     Envelope->SetStringField(TEXT("requestId"), Id);
     Envelope->SetStringField(TEXT("method"), TEXT("canHandleWebClaimUrl"));
     Envelope->SetObjectField(TEXT("arguments"), Arguments);
-    if (!Transport->Submit(NuxieWire::Json(Envelope))) {
+    if (!FNuxieTransportRouter::SubmitPreConfig(this, Id, NuxieWire::Json(Envelope))) {
       StopIfIdle();
       FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::NativeError, TEXT("Native dispatch failed.")))); });
       return;
@@ -148,7 +128,7 @@ struct FPreConfigUrlDispatcher {
     }
     auto Remaining = MoveTemp(Pending);
     Pending.Empty();
-    Transport.Reset();
+    FNuxieTransportRouter::DetachPreConfig(this);
     for (auto& Pair : Remaining) {
       Pair.Value.Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::SDKShutdown, TEXT("The SDK transport was reset."))));
     }
@@ -156,8 +136,9 @@ struct FPreConfigUrlDispatcher {
 };
 FPreConfigUrlDispatcher PreConfigUrlDispatcher;
 }
-FNuxieSession::FNuxieSession(UNuxieSubsystem* InOwner) : Owner(InOwner), Transport(TransportForSession()), SessionId(FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens)) {}
+FNuxieSession::FNuxieSession(UNuxieSubsystem* InOwner) : Owner(InOwner), SessionId(FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens)) {}
 FNuxieSession::~FNuxieSession() {
+  FNuxieTransportRouter::DetachCloud(this);
   FTSTicker::GetCoreTicker().RemoveTicker(Ticker);
   FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Remove(BackgroundHandle);
   FCoreDelegates::ApplicationHasEnteredForegroundDelegate.Remove(ForegroundHandle);
@@ -174,6 +155,17 @@ bool FNuxieSession::HasDeferredCallbacks() { return DeferredCount.load() > 0; }
 bool FNuxieSession::HasNativeOwner() { check(IsInGameThread()); return NativeOwner.IsValid(); }
 void FNuxieSession::Start() {
   TWeakPtr<FNuxieSession> Weak = AsShared();
+  FNuxieTransportRouter::AttachCloud(
+    this,
+    [Weak](const FString& Id, NuxieWire::FObject Value, FNuxieError Error) {
+      if (auto Self = Weak.Pin(); Self && NativeOwner.Get() == Self.Get()) Self->Finish(Id, Value, MoveTemp(Error));
+    },
+    [Weak](const NuxieWire::FObject& Envelope) {
+      if (auto Self = Weak.Pin(); Self && NativeOwner.Get() == Self.Get()) Self->Event(Envelope);
+    },
+    [Weak](FNuxieError Error) {
+      if (auto Self = Weak.Pin(); Self && NativeOwner.Get() == Self.Get() && Self->Owner.IsValid()) Self->Owner->OnError.Broadcast(Error);
+    });
   Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak](float Delta) { auto Self = Weak.Pin(); return Self && Self->Tick(Delta); }));
   BackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddLambda([Weak]() { if (auto Self = Weak.Pin()) Self->bForeground = false; });
   ForegroundHandle = FCoreDelegates::ApplicationHasEnteredForegroundDelegate.AddLambda([Weak]() { if (auto Self = Weak.Pin()) Self->bForeground = true; });
@@ -185,7 +177,7 @@ void FNuxieSession::SetStatus(ENuxieStatusKind Kind, FNuxieError Error) {
 void FNuxieSession::PublishFeatures() { if (Owner.IsValid()) Owner->OnFeaturesChanged.Broadcast(Features); }
 void FNuxieSession::Configure(UNuxieSubsystem* InOwner, const FNuxieOptions& Options, FNuxieCompletion Completion) {
   check(IsInGameThread());
-if (!NativeAvailable()) {
+if (!FNuxieTransportRouter::NativeAvailable()) {
   Defer([Completion]() { Completion.ExecuteIfBound(Result(NuxieWire::Error(ENuxieErrorCode::UnsupportedPlatform, TEXT("Nuxie requires an iOS or Android client. Editor and server calls do not simulate customer access.")))); });
   return;
 }
@@ -225,17 +217,16 @@ if (!NativeAvailable()) {
     Defer([Completion, Error]() { Completion.ExecuteIfBound(Result(Error)); }); return;
   }
   auto Self = MakeShared<FNuxieSession>(InOwner);
-  if (Self->Transport->ContractVersion() != 1) {
+  if (FNuxieTransportRouter::BridgeVersion() != 1) {
     Defer([Completion]() { Completion.ExecuteIfBound(Result(NuxieWire::Error(ENuxieErrorCode::IncompatibleBridge, TEXT("Prepare and package native artifacts matching this SDK.")))); }); return;
   }
   NativeOwner = Self; InOwner->Session = Self;
-  // Transfer any in-flight pre-configuration URL checks to the session's single poller
-  // before starting Tick so no native outbox replies are consumed by competing tickers.
+  // Transfer any in-flight pre-configuration URL checks to the session's cloud
+  // router slot so replies on the shared transport are never lost.
   if (PreConfigUrlDispatcher.Ticker.IsValid()) {
     FTSTicker::GetCoreTicker().RemoveTicker(PreConfigUrlDispatcher.Ticker);
     PreConfigUrlDispatcher.Ticker.Reset();
   }
-  PreConfigUrlDispatcher.Transport.Reset();
   auto HandedOff = MoveTemp(PreConfigUrlDispatcher.Pending);
   PreConfigUrlDispatcher.Pending.Empty();
   for (auto& Pair : HandedOff) {
@@ -248,7 +239,9 @@ if (!NativeAvailable()) {
   Self->Controller = Options.ExternalController;
   Self->Configuration = Configuration;
   Self->ConfigureWaiters.Add(MoveTemp(Completion));
-  Self->Start(); Self->SetStatus(ENuxieStatusKind::Configuring);
+  Self->Start();
+  FNuxieTransportRouter::HandOffPreConfigToCloud(&PreConfigUrlDispatcher, &Self.Get());
+  Self->SetStatus(ENuxieStatusKind::Configuring);
   // Blueprint listeners may shut down synchronously during any broadcast.
   if (Self->Status.Kind != ENuxieStatusKind::Configuring) return;
   Config->SetStringField(TEXT("session"), Self->SessionId);
@@ -282,7 +275,7 @@ bool FNuxieSession::Send(const FString& Method, NuxieWire::FObject Arguments, bo
   auto Envelope = Empty(); Envelope->SetStringField(TEXT("requestId"), Id); Envelope->SetStringField(TEXT("method"), Method); Envelope->SetObjectField(TEXT("arguments"), Arguments);
   Ledger.admit(TCHAR_TO_UTF8(*Id), {IdentityEpoch, bDurable, ActiveTime + 90.0});
   Replies.Add(Id, MoveTemp(Reply));
-  if (!Transport->Submit(NuxieWire::Json(Envelope))) {
+  if (!FNuxieTransportRouter::SubmitCloud(this, Id, NuxieWire::Json(Envelope))) {
     auto Self = AsShared();
     Defer([Self, Id]() { Self->Finish(Id, nullptr, NuxieWire::Error(ENuxieErrorCode::NativeError, TEXT("Native dispatch failed."))); });
     return false;
@@ -311,18 +304,6 @@ void FNuxieSession::Finish(const FString& Id, NuxieWire::FObject Value, FNuxieEr
 bool FNuxieSession::Tick(float Delta) {
   check(IsInGameThread());
   if (bForeground) ActiveTime += FMath::Min(static_cast<double>(Delta), 1.0);
-  FString Message;
-  for (int32 Count = 0; Count < 256 && NativeOwner.Get() == this && Transport->Poll(Message); ++Count) {
-    auto Envelope = NuxieWire::Object(Message);
-    if (!Envelope) { if (Owner.IsValid()) Owner->OnError.Broadcast(InvalidResponse()); continue; }
-    FString Id;
-    if (Envelope->TryGetStringField(TEXT("requestId"), Id)) {
-      auto Error = Child(Envelope, TEXT("error"));
-      FString Json;
-      auto Value = Envelope->TryGetStringField(TEXT("result"), Json) ? NuxieWire::Object(Json) : nullptr;
-      Finish(Id, Value, Error ? NuxieWire::NativeError(Error) : FNuxieError());
-    } else Event(Envelope);
-  }
   if (NativeOwner.Get() != this) return false;
   for (const auto& Id : Ledger.expired(ActiveTime)) Finish(UTF8_TO_TCHAR(Id.c_str()), nullptr, NuxieWire::Error(ENuxieErrorCode::OperationTimeout, TEXT("The operation timed out. Reconcile durable usage with the same operation ID.")));
   if (Owner.IsValid()) {
@@ -375,7 +356,7 @@ void FNuxieSession::CanHandleWebClaimUrl(const FString& Url, const FString& Clai
     Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Success(false)); });
     return;
   }
-  if (!NativeAvailable()) {
+  if (!FNuxieTransportRouter::NativeAvailable()) {
     Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::UnsupportedPlatform, TEXT("Nuxie requires an iOS or Android client.")))); });
     return;
   }
@@ -424,6 +405,7 @@ void FNuxieSession::Shutdown(FNuxieCompletion Completion) {
     if (Error.NativeCode == TEXT("sessionExpired")) Error = FNuxieError();
     if (Error.Code == ENuxieErrorCode::None) {
       Self->Features = FNuxieFeatureSnapshot(); Self->Identity = FNuxieIdentity();
+      FNuxieTransportRouter::DetachCloud(&Self.Get());
       if (NativeOwner == Self) NativeOwner.Reset();
       if (Self->Owner.IsValid()) { Self->Owner->PurchaseController = nullptr; Self->Owner->Session.Reset(); }
       Self->SetStatus(ENuxieStatusKind::Unconfigured);
@@ -490,7 +472,8 @@ void FNuxieSession::Event(const NuxieWire::FObject& Envelope) {
 void FNuxieSession::SetTestTransport(TFunction<TUniquePtr<INuxieNativeTransport>()> Factory) {
   check(!NativeOwner);
   PreConfigUrlDispatcher.ResetAll();
-  TestTransport = MoveTemp(Factory);
+  bTestClockAvailable = static_cast<bool>(Factory);
+  FNuxieTransportRouter::SetTestTransport(MoveTemp(Factory));
 }
-void FNuxieSession::AdvanceTestClock(double Seconds) { check(TestTransport); if (NativeOwner) NativeOwner->ActiveTime += Seconds; }
+void FNuxieSession::AdvanceTestClock(double Seconds) { check(bTestClockAvailable); if (NativeOwner) NativeOwner->ActiveTime += Seconds; }
 #endif

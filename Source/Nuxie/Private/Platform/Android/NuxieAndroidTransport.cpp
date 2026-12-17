@@ -5,6 +5,7 @@
 #include "Containers/StringConv.h"
 #include "Android/AndroidEventManager.h"
 #include "NuxieSession.h"
+#include "NuxieTransportRouter.h"
 #include "Misc/ScopeLock.h"
 #include <android_native_app_glue.h>
 #include <android/looper.h>
@@ -76,7 +77,7 @@ jboolean JNICALL RenewDispatchWake(JNIEnv*, jclass) {
 }
 bool HasDispatchWork(JNIEnv* Env, jclass Bridge) {
   if (FNuxieSession::HasDeferredCallbacks()) return true;
-  if (!FNuxieSession::HasNativeOwner()) return false;
+  if (!FNuxieSession::HasNativeOwner() && !FNuxieTransportRouter::HasActiveConsumers()) return false;
   jmethodID HasMessages = Env->GetStaticMethodID(Bridge, "hasMessages", "()Z");
   bool Pending = false;
   if (!Env->ExceptionCheck() && HasMessages) {

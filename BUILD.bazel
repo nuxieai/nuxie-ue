@@ -42,7 +42,7 @@ swift_library(
     generates_header = True,
     generated_header_name = "NuxieUnrealBridge.h",
     srcs = glob(["ThirdParty/IOS/Sources/NuxieUnrealBridge/*.swift"]),
-    deps = ["@nuxie_native_ios//:sdk"],
+    deps = ["@nuxie_native_ios//:nux", "@nuxie_native_ios//:sdk"],
     data = ["@nuxie_native_ios//:resources"],
     copts = ["-swift-version", "5", "-strict-concurrency=complete"],
     features = ["swift.enable_library_evolution", "swift.emit_swiftinterface"],
@@ -93,7 +93,7 @@ swift_library(
     testonly = True,
     module_name = "NuxieUnrealBridgeTests",
     srcs = glob(["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/*.swift"], exclude = ["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/NativeSyncTests.swift"]),
-    deps = [":ios_bridge", "@nuxie_native_ios//:sdk"],
+    deps = [":ios_bridge", "@nuxie_native_ios//:nux", "@nuxie_native_ios//:sdk"],
     copts = ["-swift-version", "5"],
     target_compatible_with = ["@platforms//os:ios"],
 )
@@ -111,7 +111,7 @@ swift_library(
     testonly = True,
     module_name = "NuxieUnrealNativeSyncTests",
     srcs = ["ThirdParty/IOS/Tests/NuxieUnrealBridgeTests/NativeSyncTests.swift"],
-    deps = [":ios_bridge", "@nuxie_native_ios//:sdk"],
+    deps = [":ios_bridge", "@nuxie_native_ios//:nux", "@nuxie_native_ios//:sdk"],
     copts = ["-swift-version", "5"],
     target_compatible_with = ["@platforms//os:ios"],
 )
