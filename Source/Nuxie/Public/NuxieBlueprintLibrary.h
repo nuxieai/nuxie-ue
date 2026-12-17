@@ -20,4 +20,8 @@ public:
   UFUNCTION(BlueprintCallable, Category="Nuxie|Values") static bool WithProperty(const FNuxieProperties& Properties, const FString& Name, const FNuxieJsonValue& Value, FNuxieProperties& Result, FString& Error);
   UFUNCTION(BlueprintPure, Category="Nuxie|Values") static FString PropertiesToJson(const FNuxieProperties& Properties);
   UFUNCTION(BlueprintPure, Category="Nuxie|Values") static FString ValueToJson(const FNuxieJsonValue& Value);
+  UFUNCTION(BlueprintPure, Category="Nuxie|Values") static FNuxieScalar StringScalar(const FString& Value);
+  UFUNCTION(BlueprintPure, Category="Nuxie|Values") static FNuxieScalar BoolScalar(bool Value);
+  UFUNCTION(BlueprintPure, Category="Nuxie|Values") static FNuxieScalar IntegerScalar(int64 Value);
+  UFUNCTION(BlueprintCallable, Category="Nuxie|Values") static bool NumberScalar(double Value, FNuxieScalar& Scalar, FString& Error);
 };

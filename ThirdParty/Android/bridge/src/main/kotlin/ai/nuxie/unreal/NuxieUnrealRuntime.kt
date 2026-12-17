@@ -168,6 +168,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     this.session = null; owner.clear(); configurationKey = null; null
   }
   private fun identify(session: String, customerId: String, properties: String, promise: Promise) = run(promise, session) {
+    cachedBreakoutSessions.clear()
     val options = JSONObject(properties)
     Nuxie.identify(customerId, options.optJSONObject("properties")?.toMap(), options.optJSONObject("propertiesSetOnce")?.toMap()); JSONObject(mapOf("snapshot" to Nuxie.features.snapshot.value.toWire(), "identity" to identityWire())).toString()
   }
@@ -241,7 +242,11 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     val expiresAtMs = input.getLong("expiresAtMs")
     val cached = cachedBreakoutSessions[breakoutId]
     if (cached != null && cached.entryUrl == entryUrl && cached.expiresAtMillis == expiresAtMs) return cached
-    return WebBreakoutSession(breakoutId = breakoutId, entryUrl = entryUrl, expiresAtMillis = expiresAtMs)
+    throw WebFunnelException(
+      code = "breakout_identity_mismatch",
+      message = "Breakout checkout session is no longer active or belongs to a different account; prepare a fresh session.",
+      isRetryable = false,
+    )
   }
   private fun hasFeature(session: String, featureId: String, options: String, promise: Promise) = run(promise, session) {
     val input = JSONObject(options)

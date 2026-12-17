@@ -286,14 +286,14 @@ void UNuxieCanHandleWebClaimUrlAsyncAction::Activate() {
   auto* Client = Resolve(Context);
   TWeakObjectPtr<UNuxieCanHandleWebClaimUrlAsyncAction> Weak(this);
   if (!Client) {
-    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(false, NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->CanHandleWebClaimUrl(Url, ClaimQueryParameter, FNuxieWebClaimCheckCompletion::CreateLambda([Weak](const TNuxieResult<bool>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
-    else Weak->Failure.Broadcast(Result.GetError());
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue(), FNuxieError());
+    else Weak->Failure.Broadcast(false, Result.GetError());
     Weak->SetReadyToDestroy();
   }));
 }
@@ -308,14 +308,14 @@ void UNuxieHandleDeepLinkAsyncAction::Activate() {
   auto* Client = Resolve(Context);
   TWeakObjectPtr<UNuxieHandleDeepLinkAsyncAction> Weak(this);
   if (!Client) {
-    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(FNuxieOptionalWebClaimRedemption(), NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->HandleDeepLink(Url, ClaimQueryParameter, FNuxieOptionalWebClaimCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieOptionalWebClaimRedemption>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
-    else Weak->Failure.Broadcast(Result.GetError());
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue(), FNuxieError());
+    else Weak->Failure.Broadcast(FNuxieOptionalWebClaimRedemption(), Result.GetError());
     Weak->SetReadyToDestroy();
   }));
 }
@@ -330,14 +330,14 @@ void UNuxieHandleIntentAsyncAction::Activate() {
   auto* Client = Resolve(Context);
   TWeakObjectPtr<UNuxieHandleIntentAsyncAction> Weak(this);
   if (!Client) {
-    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(FNuxieOptionalWebClaimRedemption(), NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->HandleIntent(ClaimQueryParameter, FNuxieOptionalWebClaimCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieOptionalWebClaimRedemption>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
-    else Weak->Failure.Broadcast(Result.GetError());
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue(), FNuxieError());
+    else Weak->Failure.Broadcast(FNuxieOptionalWebClaimRedemption(), Result.GetError());
     Weak->SetReadyToDestroy();
   }));
 }
@@ -352,14 +352,14 @@ void UNuxieRedeemWebClaimAsyncAction::Activate() {
   auto* Client = Resolve(Context);
   TWeakObjectPtr<UNuxieRedeemWebClaimAsyncAction> Weak(this);
   if (!Client) {
-    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(FNuxieWebClaimRedemptionResult(), NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->RedeemWebClaim(Token, FNuxieWebClaimCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieWebClaimRedemptionResult>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
-    else Weak->Failure.Broadcast(Result.GetError());
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue(), FNuxieError());
+    else Weak->Failure.Broadcast(FNuxieWebClaimRedemptionResult(), Result.GetError());
     Weak->SetReadyToDestroy();
   }));
 }
@@ -374,14 +374,14 @@ void UNuxiePrepareWebBreakoutAsyncAction::Activate() {
   auto* Client = Resolve(Context);
   TWeakObjectPtr<UNuxiePrepareWebBreakoutAsyncAction> Weak(this);
   if (!Client) {
-    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(FNuxieWebBreakoutSession(), NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->PrepareWebBreakout(Request, FNuxieWebBreakoutCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieWebBreakoutSession>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
-    else Weak->Failure.Broadcast(Result.GetError());
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue(), FNuxieError());
+    else Weak->Failure.Broadcast(FNuxieWebBreakoutSession(), Result.GetError());
     Weak->SetReadyToDestroy();
   }));
 }
@@ -402,7 +402,7 @@ void UNuxieOpenWebBreakoutAsyncAction::Activate() {
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->OpenWebBreakout(BreakoutSession, FNuxieCompletion::CreateLambda([Weak](const FNuxieResult& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast();
+    if (Result.IsSuccess()) Weak->Success.Broadcast(FNuxieError());
     else Weak->Failure.Broadcast(Result.GetError());
     Weak->SetReadyToDestroy();
   }));
@@ -418,14 +418,14 @@ void UNuxieStartWebBreakoutAsyncAction::Activate() {
   auto* Client = Resolve(Context);
   TWeakObjectPtr<UNuxieStartWebBreakoutAsyncAction> Weak(this);
   if (!Client) {
-    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
+    FNuxieSession::Defer([KeepAlive = TStrongObjectPtr<UBlueprintAsyncActionBase>(this), Weak]() { if (Weak.IsValid()) { Weak->Failure.Broadcast(FNuxieWebBreakoutSession(), NuxieWire::Error(ENuxieErrorCode::InvalidArgument, TEXT("A valid game instance is required."))); Weak->SetReadyToDestroy(); } });
     return;
   }
   RegisterWithGameInstance(Client->GetGameInstance());
   Client->StartWebBreakout(Request, FNuxieWebBreakoutCompletion::CreateLambda([Weak](const TNuxieResult<FNuxieWebBreakoutSession>& Result) {
     if (!Weak.IsValid()) return;
-    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue());
-    else Weak->Failure.Broadcast(Result.GetError());
+    if (Result.IsSuccess()) Weak->Success.Broadcast(Result.GetValue(), FNuxieError());
+    else Weak->Failure.Broadcast(FNuxieWebBreakoutSession(), Result.GetError());
     Weak->SetReadyToDestroy();
   }));
 }
