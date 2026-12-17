@@ -10,6 +10,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieStatusEvent, const FNuxieStatu
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieIdentityEvent, const FNuxieIdentity&, Identity);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieFeaturesEvent, const FNuxieFeatureSnapshot&, Snapshot);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieAppActionEvent, const FNuxieAppAction&, Action);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebClaimRedeemedEvent, const FNuxieWebClaimRedemptionResult&, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieErrorEvent, const FNuxieError&, Error);
 
 /** One mobile client per game instance; no Actor or GameInstance subclass required. */
@@ -31,6 +32,13 @@ public:
   void Trigger(const FString& EventName, const FNuxieProperties& Properties, FNuxieCompletion Completion);
   void Dismiss(FNuxieCompletion Completion);
   void Navigate(const FString& Url, FNuxieNavigateCompletion Completion);
+  void CanHandleWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCheckCompletion Completion);
+  void HandleDeepLink(const FString& Url, const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion);
+  void HandleIntent(const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion);
+  void RedeemWebClaim(const FString& Token, FNuxieWebClaimCompletion Completion);
+  void PrepareWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion);
+  void OpenWebBreakout(const FNuxieWebBreakoutSession& BreakoutSession, FNuxieCompletion Completion);
+  void StartWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion);
   UFUNCTION(BlueprintPure, Category="Nuxie") FNuxieStatus GetStatus() const;
   UFUNCTION(BlueprintPure, Category="Nuxie|Features") FNuxieFeatureSnapshot GetFeatureSnapshot() const;
   UFUNCTION(BlueprintPure, Category="Nuxie|Features") FNuxieFeatureState GetFeatureState(const FString& FeatureId) const;
@@ -38,6 +46,7 @@ public:
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieIdentityEvent OnIdentityChanged;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieFeaturesEvent OnFeaturesChanged;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieAppActionEvent OnAppAction;
+  UPROPERTY(BlueprintAssignable, Category="Nuxie|WebFunnel") FNuxieWebClaimRedeemedEvent OnWebClaimRedeemed;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieErrorEvent OnError;
 private:
   friend class FNuxieSession;

@@ -15,6 +15,13 @@ Include `NuxieSubsystem.h` and obtain the subsystem from your `UGameInstance`. A
 | Trigger | FNuxieCompletion | EventName, FNuxieProperties |
 | Dismiss | FNuxieCompletion | None |
 | Navigate | FNuxieNavigateCompletion | Url |
+| CanHandleWebClaimUrl | FNuxieWebClaimCheckCompletion | Url, ClaimQueryParameter (safe before Configure) |
+| HandleDeepLink | FNuxieOptionalWebClaimCompletion | Url, ClaimQueryParameter |
+| HandleIntent | FNuxieOptionalWebClaimCompletion | ClaimQueryParameter (Android launch/resume Intent; empty on iOS) |
+| RedeemWebClaim | FNuxieWebClaimCompletion | Token |
+| PrepareWebBreakout | FNuxieWebBreakoutCompletion | FNuxieWebBreakoutRequest |
+| OpenWebBreakout | FNuxieCompletion | FNuxieWebBreakoutSession |
+| StartWebBreakout | FNuxieWebBreakoutCompletion | FNuxieWebBreakoutRequest |
 
 Each async Blueprint node has typed Success and Failure delegates. The C++ completion types use Unreal `TDelegate` and support `CreateWeakLambda`.
 
@@ -22,7 +29,9 @@ Each async Blueprint node has typed Success and Failure delegates. The C++ compl
 
 Synchronous reads: `GetStatus`, `GetFeatureSnapshot`, `GetFeatureState`.
 
-Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnAppAction`, `OnError`.
+Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnAppAction`, `OnWebClaimRedeemed`, `OnError`.
+
+`FNuxieOptions::WebCheckoutRouting` configures native Experience `purchase()` routing (`ENuxieWebCheckoutRouting::ExperienceControlled` by default, or `PreferWebBreakout`). Structured Web2App/Breakout errors populate `FNuxieError::bIsWebFunnelError`, `StatusCode`, `ManageUrl`, `RetryAfterMs`, and `bIsRetryable`.
 
 Input values are separate from native scalar results. `FNuxieProperties` supports nested portable JSON. Native app-action payload maps use `FNuxieScalar`, whose tagged Integer field is a full int64.
 

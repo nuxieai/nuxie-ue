@@ -205,4 +205,185 @@ bool FNuxieFeatureObserver::RunTest(const FString&) {
   TestTrue(TEXT("game-instance teardown cancels remaining observers while objects remain alive"), Coins->State.Kind == ENuxieFeatureStateKind::Unknown);
   return true;
 }
+
+namespace {
+struct FWebFunnelNativeFixture {
+  TArray<FString> Messages;
+  TArray<FString> Methods;
+  FString ConfiguredWebCheckoutRouting;
+  FString Session;
+  static NuxieWire::FObject Obj() { return MakeShared<FJsonObject>(); }
+  static NuxieWire::FObject Identity() {
+    auto V = Obj();
+    V->SetStringField(TEXT("distinctId"), TEXT("alice"));
+    V->SetStringField(TEXT("anonymousId"), TEXT("anon"));
+    V->SetBoolField(TEXT("isIdentified"), true);
+    return V;
+  }
+  static NuxieWire::FObject Snapshot() {
+    auto V = Obj();
+    V->SetStringField(TEXT("identityGeneration"), TEXT("1"));
+    V->SetStringField(TEXT("revision"), TEXT("1"));
+    V->SetStringField(TEXT("state"), TEXT("ready"));
+    V->SetObjectField(TEXT("all"), Obj());
+    return V;
+  }
+  static NuxieWire::FObject SampleClaim() {
+    return NuxieWire::Object(TEXT("{\"status\":\"redeemed\",\"outcome\":\"merged\",\"kind\":\"breakout_return\",\"personId\":\"per_1\",\"entitlements\":{\"pro\":true},\"features\":{},\"breakoutId\":\"brk_77\"}"));
+  }
+  static NuxieWire::FObject SampleSession() {
+    return NuxieWire::Object(TEXT("{\"breakoutId\":\"brk_77\",\"entryUrl\":\"https://calm.nuxie.app/b/entry77\",\"expiresAtMs\":1900000000000}"));
+  }
+  void Reply(const FString& Id, NuxieWire::FObject Value) {
+    auto V = Obj();
+    V->SetStringField(TEXT("requestId"), Id);
+    if (Value) V->SetStringField(TEXT("result"), NuxieWire::Json(Value));
+    else V->SetField(TEXT("result"), MakeShared<FJsonValueNull>());
+    Messages.Add(NuxieWire::Json(V));
+  }
+  void EmitWebClaimEvent() {
+    auto E = Obj();
+    E->SetStringField(TEXT("session"), Session);
+    E->SetStringField(TEXT("identityGeneration"), TEXT("1"));
+    E->SetStringField(TEXT("name"), TEXT("webClaimRedeemed"));
+    E->SetObjectField(TEXT("payload"), SampleClaim());
+    Messages.Add(NuxieWire::Json(E));
+  }
+  void Accept(const FString& Json) {
+    auto V = NuxieWire::Object(Json);
+    const FString Id = V->GetStringField(TEXT("requestId"));
+    const FString Method = V->GetStringField(TEXT("method"));
+    auto Args = V->GetObjectField(TEXT("arguments"));
+    Methods.Add(Method);
+    if (Method == TEXT("configure")) {
+      auto Cfg = NuxieWire::Object(Args->GetStringField(TEXT("configuration")));
+      Session = Cfg->GetStringField(TEXT("session"));
+      Cfg->TryGetStringField(TEXT("webCheckoutRouting"), ConfiguredWebCheckoutRouting);
+      auto R = Obj();
+      R->SetNumberField(TEXT("contract"), 1);
+      R->SetStringField(TEXT("session"), Session);
+      R->SetObjectField(TEXT("identity"), Identity());
+      R->SetObjectField(TEXT("snapshot"), Snapshot());
+      Reply(Id, R);
+    } else if (Method == TEXT("canHandleWebClaimUrl")) {
+      const FString Url = Args->GetStringField(TEXT("url"));
+      auto R = Obj();
+      R->SetBoolField(TEXT("canHandle"), Url.Contains(TEXT("/r/")));
+      Reply(Id, R);
+    } else if (Method == TEXT("handleDeepLink") || Method == TEXT("handleIntent")) {
+      auto R = Obj();
+      R->SetObjectField(TEXT("result"), SampleClaim());
+      Reply(Id, R);
+    } else if (Method == TEXT("redeemWebClaim")) {
+      Reply(Id, SampleClaim());
+    } else if (Method == TEXT("prepareWebBreakout") || Method == TEXT("startWebBreakout")) {
+      Reply(Id, SampleSession());
+    } else if (Method == TEXT("openWebBreakout") || Method == TEXT("shutdown")) {
+      Reply(Id, nullptr);
+    } else {
+      Reply(Id, nullptr);
+    }
+  }
+};
+class FWebFunnelFixtureTransport : public INuxieNativeTransport {
+  TSharedRef<FWebFunnelNativeFixture> Fixture;
+public:
+  explicit FWebFunnelFixtureTransport(TSharedRef<FWebFunnelNativeFixture> InFixture) : Fixture(InFixture) {}
+  int32 ContractVersion() override { return 1; }
+  bool Submit(const FString& Request) override { Fixture->Accept(Request); return true; }
+  bool Poll(FString& Message) override {
+    if (Fixture->Messages.IsEmpty()) return false;
+    Message = Fixture->Messages[0];
+    Fixture->Messages.RemoveAt(0);
+    return true;
+  }
+};
+class FWebFunnelFlowCommand : public IAutomationLatentCommand {
+  FAutomationTestBase* Test;
+  TSharedRef<FWebFunnelNativeFixture> Fixture = MakeShared<FWebFunnelNativeFixture>();
+  TStrongObjectPtr<UGameInstance> Instance{NewObject<UGameInstance>()};
+  TStrongObjectPtr<UNuxieSubsystem> Client{NewObject<UNuxieSubsystem>(Instance.Get())};
+  int32 Phase = 0;
+  bool bPreConfigChecked = false, bConfigured = false, bDeepLinkDone = false, bIntentDone = false;
+  bool bRedeemed = false, bPrepared = false, bOpened = false, bStarted = false, bShutdown = false;
+  FNuxieWebBreakoutSession PreparedSession;
+  double StartedAt = FPlatformTime::Seconds();
+public:
+  explicit FWebFunnelFlowCommand(FAutomationTestBase* InTest) : Test(InTest) {}
+  bool Update() override {
+    if (Phase == 9) { if (bShutdown) { FNuxieSession::SetTestTransport({}); return true; } return false; }
+    if (FPlatformTime::Seconds() - StartedAt > 30) {
+      Test->AddError(TEXT("Web funnel session test timed out."));
+      Client->Shutdown(FNuxieCompletion::CreateLambda([this](const FNuxieResult&) { bShutdown = true; }));
+      Phase = 9;
+      return false;
+    }
+    if (Phase == 0) {
+      FNuxieSession::SetTestTransport([State = Fixture]() { return MakeUnique<FWebFunnelFixtureTransport>(State); });
+      Client->CanHandleWebClaimUrl(TEXT("https://calm.nuxie.app/r/abc123"), TEXT(""), FNuxieWebClaimCheckCompletion::CreateLambda([this](const TNuxieResult<bool>& R) {
+        Test->TestTrue(TEXT("canHandleWebClaimUrl works before configure"), R.IsSuccess() && R.GetValue());
+        bPreConfigChecked = true;
+      }));
+      Phase = 1;
+    } else if (Phase == 1 && bPreConfigChecked) {
+      FNuxieOptions Opts;
+      Opts.AndroidPublicKey = TEXT("pk_test");
+      Opts.IOSPublicKey = TEXT("pk_test");
+      Opts.WebCheckoutRouting = ENuxieWebCheckoutRouting::PreferWebBreakout;
+      Client->Configure(Opts, FNuxieCompletion::CreateLambda([this](const FNuxieResult& R) {
+        Test->TestTrue(TEXT("configure with prefer_web_breakout succeeds"), R.IsSuccess());
+        bConfigured = true;
+      }));
+      Phase = 2;
+    } else if (Phase == 2 && bConfigured) {
+      Test->TestEqual(TEXT("webCheckoutRouting serialized"), Fixture->ConfiguredWebCheckoutRouting, FString(TEXT("prefer_web_breakout")));
+      Client->HandleDeepLink(TEXT("https://calm.nuxie.app/r/abc123"), TEXT(""), FNuxieOptionalWebClaimCompletion::CreateLambda([this](const TNuxieResult<FNuxieOptionalWebClaimRedemption>& R) {
+        Test->TestTrue(TEXT("handleDeepLink decodes claim"), R.IsSuccess() && R.GetValue().bHasClaim && R.GetValue().Claim.bIsBreakoutReturn);
+        bDeepLinkDone = true;
+      }));
+      Client->HandleIntent(TEXT(""), FNuxieOptionalWebClaimCompletion::CreateLambda([this](const TNuxieResult<FNuxieOptionalWebClaimRedemption>& R) {
+        Test->TestTrue(TEXT("handleIntent decodes claim"), R.IsSuccess() && R.GetValue().bHasClaim && R.GetValue().Claim.BreakoutId == TEXT("brk_77"));
+        bIntentDone = true;
+      }));
+      Client->RedeemWebClaim(TEXT("tok_direct"), FNuxieWebClaimCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebClaimRedemptionResult>& R) {
+        Test->TestTrue(TEXT("redeemWebClaim succeeds"), R.IsSuccess() && R.GetValue().Outcome == TEXT("merged"));
+        bRedeemed = true;
+      }));
+      Phase = 3;
+    } else if (Phase == 3 && bDeepLinkDone && bIntentDone && bRedeemed) {
+      FNuxieWebBreakoutRequest Req;
+      Req.ExperienceId = TEXT("exp_paywall");
+      Req.ProductId = TEXT("price_yearly");
+      Client->PrepareWebBreakout(Req, FNuxieWebBreakoutCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebBreakoutSession>& R) {
+        Test->TestTrue(TEXT("prepareWebBreakout succeeds"), R.IsSuccess() && R.GetValue().BreakoutId == TEXT("brk_77"));
+        if (R.IsSuccess()) PreparedSession = R.GetValue();
+        bPrepared = true;
+      }));
+      Phase = 4;
+    } else if (Phase == 4 && bPrepared) {
+      Client->OpenWebBreakout(PreparedSession, FNuxieCompletion::CreateLambda([this](const FNuxieResult& R) {
+        Test->TestTrue(TEXT("openWebBreakout succeeds"), R.IsSuccess());
+        bOpened = true;
+      }));
+      FNuxieWebBreakoutRequest Req;
+      Req.ExperienceId = TEXT("exp_paywall");
+      Req.ProductId = TEXT("price_yearly");
+      Client->StartWebBreakout(Req, FNuxieWebBreakoutCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebBreakoutSession>& R) {
+        Test->TestTrue(TEXT("startWebBreakout succeeds"), R.IsSuccess() && R.GetValue().EntryUrl == TEXT("https://calm.nuxie.app/b/entry77"));
+        bStarted = true;
+      }));
+      Phase = 5;
+    } else if (Phase == 5 && bOpened && bStarted) {
+      Client->Shutdown(FNuxieCompletion::CreateLambda([this](const FNuxieResult& R) {
+        Test->TestTrue(TEXT("shutdown succeeds"), R.IsSuccess());
+        bShutdown = true;
+      }));
+      Phase = 9;
+    }
+    return false;
+  }
+};
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNuxieWebFunnelSessionTest, "Nuxie.WebFunnel.SessionLifecycle", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FNuxieWebFunnelSessionTest::RunTest(const FString&) { ADD_LATENT_AUTOMATION_COMMAND(FWebFunnelFlowCommand(this)); return true; }
 #endif

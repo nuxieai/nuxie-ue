@@ -80,4 +80,74 @@ bool FNuxieWireContract::RunTest(const FString&) {
   TestFalse(TEXT("malformed selected offer is rejected"), NuxieWire::Product(ProductObject, Product));
   return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNuxieWebFunnelWireTest, "Nuxie.WebFunnel.WireAndModels", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FNuxieWebFunnelWireTest::RunTest(const FString&) {
+  auto ClaimObj = NuxieWire::Object(TEXT("{\"status\":\"redeemed\",\"outcome\":\"merged\",\"kind\":\"breakout_return\",\"personId\":\"per_1\",\"verifiedEmail\":\"a@b.com\",\"stripeCustomerId\":\"cus_1\",\"entitlements\":{\"pro\":true,\"beta\":false},\"features\":{\"pro\":{\"active\":true,\"unlimited\":false,\"balance\":5,\"endsAtMs\":1800000000000}},\"webContext\":{\"experienceId\":\"exp_1\",\"productId\":\"prod_1\",\"returnScreen\":\"welcome\",\"quizAnswers\":{\"goal\":{\"kind\":\"string\",\"value\":\"sleep\"},\"age\":{\"kind\":\"integer\",\"value\":\"32\"}},\"attribution\":{\"utm_source\":\"ig\"},\"values\":{\"plan\":{\"kind\":\"boolean\",\"value\":true}}},\"breakoutId\":\"brk_123\"}"));
+  FNuxieWebClaimRedemptionResult Claim;
+  TestTrue(TEXT("web claim redemption decodes"), NuxieWire::WebClaimRedemption(ClaimObj, Claim));
+  TestEqual(TEXT("claim status preserved"), Claim.Status, FString(TEXT("redeemed")));
+  TestEqual(TEXT("claim outcome preserved"), Claim.Outcome, FString(TEXT("merged")));
+  TestEqual(TEXT("claim kind preserved"), Claim.Kind, FString(TEXT("breakout_return")));
+  TestTrue(TEXT("breakout return flag set"), Claim.bIsBreakoutReturn);
+  TestTrue(TEXT("personId present"), Claim.bHasPersonId);
+  TestEqual(TEXT("personId value"), Claim.PersonId, FString(TEXT("per_1")));
+  TestTrue(TEXT("verifiedEmail present"), Claim.bHasVerifiedEmail);
+  TestEqual(TEXT("verifiedEmail value"), Claim.VerifiedEmail, FString(TEXT("a@b.com")));
+  TestTrue(TEXT("stripeCustomerId present"), Claim.bHasStripeCustomerId);
+  TestEqual(TEXT("stripeCustomerId value"), Claim.StripeCustomerId, FString(TEXT("cus_1")));
+  TestTrue(TEXT("pro entitlement true"), Claim.Entitlements.Contains(TEXT("pro")) && Claim.Entitlements[TEXT("pro")]);
+  TestTrue(TEXT("beta entitlement false"), Claim.Entitlements.Contains(TEXT("beta")) && !Claim.Entitlements[TEXT("beta")]);
+  TestTrue(TEXT("pro feature present"), Claim.Features.Contains(TEXT("pro")));
+  TestTrue(TEXT("pro feature active"), Claim.Features[TEXT("pro")].bActive);
+  TestTrue(TEXT("pro feature balance present"), Claim.Features[TEXT("pro")].bHasBalance);
+  TestEqual(TEXT("pro feature balance"), Claim.Features[TEXT("pro")].Balance, int64(5));
+  TestTrue(TEXT("pro feature endsAtMs present"), Claim.Features[TEXT("pro")].bHasEndsAt);
+  TestEqual(TEXT("pro feature endsAtMs"), Claim.Features[TEXT("pro")].EndsAtMs, int64(1800000000000LL));
+  TestTrue(TEXT("webContext present"), Claim.bHasWebContext);
+  TestEqual(TEXT("webContext experienceId"), Claim.WebContext.ExperienceId, FString(TEXT("exp_1")));
+  TestEqual(TEXT("webContext productId"), Claim.WebContext.ProductId, FString(TEXT("prod_1")));
+  TestEqual(TEXT("webContext returnScreen"), Claim.WebContext.ReturnScreen, FString(TEXT("welcome")));
+  TestEqual(TEXT("webContext quizAnswers goal"), Claim.WebContext.QuizAnswers[TEXT("goal")].String, FString(TEXT("sleep")));
+  TestEqual(TEXT("webContext quizAnswers age"), Claim.WebContext.QuizAnswers[TEXT("age")].Integer, int64(32));
+  TestEqual(TEXT("webContext attribution"), Claim.WebContext.Attribution[TEXT("utm_source")], FString(TEXT("ig")));
+  TestTrue(TEXT("webContext values plan"), Claim.WebContext.Values[TEXT("plan")].Boolean);
+  TestTrue(TEXT("breakoutId present"), Claim.bHasBreakoutId);
+  TestEqual(TEXT("breakoutId value"), Claim.BreakoutId, FString(TEXT("brk_123")));
+
+  FNuxieWebBreakoutSession Session;
+  auto SessionObj = NuxieWire::Object(TEXT("{\"breakoutId\":\"brk_9\",\"entryUrl\":\"https://calm.nuxie.app/b/tok\",\"expiresAtMs\":1800000000000}"));
+  TestTrue(TEXT("web breakout session decodes"), NuxieWire::WebBreakoutSession(SessionObj, Session));
+  TestEqual(TEXT("breakoutId"), Session.BreakoutId, FString(TEXT("brk_9")));
+  TestEqual(TEXT("entryUrl"), Session.EntryUrl, FString(TEXT("https://calm.nuxie.app/b/tok")));
+  TestEqual(TEXT("expiresAtMs"), Session.ExpiresAtMs, int64(1800000000000LL));
+
+  TMap<FString, FNuxieScalar> ScreenState;
+  FNuxieScalar StepScalar; StepScalar.Kind = ENuxieScalarKind::String; StepScalar.String = TEXT("offer");
+  FNuxieScalar CountScalar; CountScalar.Kind = ENuxieScalarKind::Integer; CountScalar.Integer = 42;
+  FNuxieScalar FlagScalar; FlagScalar.Kind = ENuxieScalarKind::Boolean; FlagScalar.Boolean = true;
+  ScreenState.Add(TEXT("step"), StepScalar);
+  ScreenState.Add(TEXT("count"), CountScalar);
+  ScreenState.Add(TEXT("flag"), FlagScalar);
+  NuxieWire::FObject Encoded;
+  TestTrue(TEXT("scalars encode cleanly"), NuxieWire::EncodeScalars(ScreenState, Encoded));
+  TMap<FString, FNuxieScalar> Decoded;
+  TestTrue(TEXT("encoded scalars decode cleanly"), NuxieWire::Scalars(Encoded, Decoded));
+  TestEqual(TEXT("step scalar round-trips"), Decoded[TEXT("step")].String, FString(TEXT("offer")));
+  TestEqual(TEXT("count scalar round-trips"), Decoded[TEXT("count")].Integer, int64(42));
+  TestTrue(TEXT("flag scalar round-trips"), Decoded[TEXT("flag")].Boolean);
+
+  auto ErrObj = NuxieWire::Object(TEXT("{\"code\":\"claim_already_redeemed\",\"message\":\"Claim used\",\"isWebFunnelError\":true,\"statusCode\":409,\"manageUrl\":\"https://calm.nuxie.app/manage\",\"retryAfterMs\":2500,\"isRetryable\":false}"));
+  FNuxieError WebErr = NuxieWire::NativeError(ErrObj);
+  TestTrue(TEXT("web funnel error flag populated"), WebErr.bIsWebFunnelError);
+  TestEqual(TEXT("native error code preserved"), WebErr.NativeCode, FString(TEXT("claim_already_redeemed")));
+  TestTrue(TEXT("statusCode populated"), WebErr.bHasStatusCode);
+  TestEqual(TEXT("statusCode value"), WebErr.StatusCode, 409);
+  TestTrue(TEXT("manageUrl populated"), WebErr.bHasManageUrl);
+  TestEqual(TEXT("manageUrl value"), WebErr.ManageUrl, FString(TEXT("https://calm.nuxie.app/manage")));
+  TestTrue(TEXT("retryAfterMs populated"), WebErr.bHasRetryAfterMs);
+  TestEqual(TEXT("retryAfterMs value"), WebErr.RetryAfterMs, int64(2500));
+  TestFalse(TEXT("isRetryable false"), WebErr.bIsRetryable);
+  return true;
+}
 #endif

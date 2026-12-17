@@ -104,6 +104,7 @@ if (!NativeAvailable()) {
   Config->SetStringField(TEXT("environment"), Options.Environment == ENuxieEnvironment::Development ? TEXT("development") : TEXT("production"));
   Config->SetStringField(TEXT("logLevel"), StaticEnum<ENuxieLogLevel>()->GetNameStringByValue(static_cast<int64>(Options.LogLevel)).ToLower());
   Config->SetBoolField(TEXT("experiencesEnabled"), Options.bExperiencesEnabled);
+  Config->SetStringField(TEXT("webCheckoutRouting"), Options.WebCheckoutRouting == ENuxieWebCheckoutRouting::PreferWebBreakout ? TEXT("prefer_web_breakout") : TEXT("experience_controlled"));
   Config->SetStringField(TEXT("purchaseHandlingMode"), External ? TEXT("observer") : TEXT("full"));
   Config->SetBoolField(TEXT("externalBilling"), External);
 #if PLATFORM_IOS && !UE_BUILD_SHIPPING
@@ -249,6 +250,71 @@ void FNuxieSession::ShutdownFor(UNuxieSubsystem* InOwner, FNuxieCompletion Compl
   const auto Error = NativeOwner ? NuxieWire::Error(ENuxieErrorCode::SessionInUse, TEXT("Another live game instance owns Nuxie.")) : FNuxieError();
   Defer([Completion, Error]() { Completion.ExecuteIfBound(Result(Error)); });
 }
+void FNuxieSession::CanHandleWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCheckCompletion Completion) {
+  check(IsInGameThread());
+  if (Url.TrimStartAndEnd().IsEmpty()) {
+    Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Success(false)); });
+    return;
+  }
+  if (!NativeAvailable()) {
+    Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::UnsupportedPlatform, TEXT("Nuxie requires an iOS or Android client.")))); });
+    return;
+  }
+  auto Opts = Empty();
+  if (!ClaimQueryParameter.TrimStartAndEnd().IsEmpty()) Opts->SetStringField(TEXT("claimQueryParameter"), ClaimQueryParameter.TrimStartAndEnd());
+  auto Arguments = Empty();
+  Arguments->SetStringField(TEXT("url"), Url);
+  Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Opts));
+  if (NativeOwner) {
+    NativeOwner->Send(TEXT("canHandleWebClaimUrl"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Error) {
+      bool bCanHandle = false;
+      if (Error.Code == ENuxieErrorCode::None && (!Value || !Value->TryGetBoolField(TEXT("canHandle"), bCanHandle))) Error = InvalidResponse();
+      Completion.ExecuteIfBound(Error.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bCanHandle) : TNuxieResult<bool>::Failure(Error));
+    });
+    return;
+  }
+  struct FOneShotState {
+    TUniquePtr<INuxieNativeTransport> Transport;
+    FString RequestId;
+    FNuxieWebClaimCheckCompletion Completion;
+    double Elapsed = 0.0;
+  };
+  auto State = MakeShared<FOneShotState>();
+  State->Transport = TransportForSession();
+  State->RequestId = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);
+  State->Completion = MoveTemp(Completion);
+  auto Envelope = Empty();
+  Envelope->SetStringField(TEXT("requestId"), State->RequestId);
+  Envelope->SetStringField(TEXT("method"), TEXT("canHandleWebClaimUrl"));
+  Envelope->SetObjectField(TEXT("arguments"), Arguments);
+  if (!State->Transport->Submit(NuxieWire::Json(Envelope))) {
+    Defer([Cb = MoveTemp(State->Completion)]() { Cb.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::NativeError, TEXT("Native dispatch failed.")))); });
+    return;
+  }
+  FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([State](float Delta) {
+    FString Message;
+    while (State->Transport && State->Transport->Poll(Message)) {
+      auto Env = NuxieWire::Object(Message);
+      FString Id;
+      if (Env && Env->TryGetStringField(TEXT("requestId"), Id) && Id == State->RequestId) {
+        auto Err = Child(Env, TEXT("error"));
+        FString Json;
+        auto Val = Env->TryGetStringField(TEXT("result"), Json) ? NuxieWire::Object(Json) : nullptr;
+        bool bCanHandle = false;
+        FNuxieError Failure = Err ? NuxieWire::NativeError(Err) : FNuxieError();
+        if (Failure.Code == ENuxieErrorCode::None && (!Val || !Val->TryGetBoolField(TEXT("canHandle"), bCanHandle))) Failure = InvalidResponse();
+        State->Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bCanHandle) : TNuxieResult<bool>::Failure(Failure));
+        return false;
+      }
+    }
+    State->Elapsed += FMath::Min(static_cast<double>(Delta), 1.0);
+    if (State->Elapsed >= 10.0) {
+      State->Completion.ExecuteIfBound(TNuxieResult<bool>::Failure(NuxieWire::Error(ENuxieErrorCode::OperationTimeout, TEXT("The web claim URL check timed out."))));
+      return false;
+    }
+    return true;
+  }));
+}
 void FNuxieSession::DetachOwner() {
   check(IsInGameThread());
   Owner.Reset(); Controller.Reset();
@@ -315,6 +381,10 @@ void FNuxieSession::Event(const NuxieWire::FObject& Envelope) {
     Action.bHasPayload = Data.IsValid();
     if (Data && !NuxieWire::Scalars(Data, Action.Payload)) { Owner->OnError.Broadcast(InvalidResponse()); return; }
     Owner->OnAppAction.Broadcast(Action);
+  } else if (Name == TEXT("webClaimRedeemed")) {
+    FNuxieWebClaimRedemptionResult Claim;
+    if (!NuxieWire::WebClaimRedemption(Payload, Claim)) { Owner->OnError.Broadcast(InvalidResponse()); return; }
+    Owner->OnWebClaimRedeemed.Broadcast(Claim);
   } else if ((Name == TEXT("purchase") || Name == TEXT("restore")) && Owner->PurchaseController && !bChangingIdentity) {
     FString Id; double Deadline;
     if (!Payload->TryGetStringField(TEXT("requestId"), Id) || Id.IsEmpty() || !Payload->TryGetNumberField(TEXT("deadlineMs"), Deadline) || !FMath::IsFinite(Deadline)) return;

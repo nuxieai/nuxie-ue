@@ -102,6 +102,145 @@ void UNuxieSubsystem::Navigate(const FString& Url, FNuxieNavigateCompletion Comp
     Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<bool>::Success(bHandled) : TNuxieResult<bool>::Failure(Failure));
   });
 }
+void UNuxieSubsystem::CanHandleWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCheckCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  FNuxieSession::CanHandleWebClaimUrl(Url, ClaimQueryParameter, MoveTemp(Completion));
+}
+void UNuxieSubsystem::HandleDeepLink(const FString& Url, const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  FNuxieError Error;
+  if (!Nonempty(Url)) Error = Invalid(TEXT("A nonempty deep link URL is required."));
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieOptionalWebClaimRedemption>::Failure(Error)); }); return; }
+  auto Opts = Args();
+  if (Nonempty(ClaimQueryParameter)) Opts->SetStringField(TEXT("claimQueryParameter"), ClaimQueryParameter.TrimStartAndEnd());
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("url"), Url);
+  Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Opts));
+  Session->Call(TEXT("handleDeepLink"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieOptionalWebClaimRedemption Out;
+    if (Failure.Code == ENuxieErrorCode::None) {
+      const auto* Inner = Value ? Value->Values.Find(TEXT("result")) : nullptr;
+      if (!Inner) {
+        Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid handleDeepLink response."));
+      } else if ((*Inner)->Type != EJson::Null) {
+        const NuxieWire::FObject* Obj = nullptr;
+        if (!(*Inner)->TryGetObject(Obj) || !Obj || !NuxieWire::WebClaimRedemption(*Obj, Out.Claim)) {
+          Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web claim redemption payload."));
+        } else {
+          Out.bHasClaim = true;
+        }
+      }
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieOptionalWebClaimRedemption>::Success(Out) : TNuxieResult<FNuxieOptionalWebClaimRedemption>::Failure(Failure));
+  });
+}
+void UNuxieSubsystem::HandleIntent(const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  if (!Session) { FNuxieSession::Defer([Completion]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieOptionalWebClaimRedemption>::Failure(NotConfigured())); }); return; }
+  auto Opts = Args();
+  if (Nonempty(ClaimQueryParameter)) Opts->SetStringField(TEXT("claimQueryParameter"), ClaimQueryParameter.TrimStartAndEnd());
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Opts));
+  Session->Call(TEXT("handleIntent"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieOptionalWebClaimRedemption Out;
+    if (Failure.Code == ENuxieErrorCode::None) {
+      const auto* Inner = Value ? Value->Values.Find(TEXT("result")) : nullptr;
+      if (!Inner) {
+        Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid handleIntent response."));
+      } else if ((*Inner)->Type != EJson::Null) {
+        const NuxieWire::FObject* Obj = nullptr;
+        if (!(*Inner)->TryGetObject(Obj) || !Obj || !NuxieWire::WebClaimRedemption(*Obj, Out.Claim)) {
+          Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web claim redemption payload."));
+        } else {
+          Out.bHasClaim = true;
+        }
+      }
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieOptionalWebClaimRedemption>::Success(Out) : TNuxieResult<FNuxieOptionalWebClaimRedemption>::Failure(Failure));
+  });
+}
+void UNuxieSubsystem::RedeemWebClaim(const FString& Token, FNuxieWebClaimCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  FNuxieError Error;
+  if (!Nonempty(Token)) Error = Invalid(TEXT("A nonempty claim token is required."));
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebClaimRedemptionResult>::Failure(Error)); }); return; }
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("token"), Token);
+  Session->Call(TEXT("redeemWebClaim"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebClaimRedemptionResult Claim;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebClaimRedemption(Value, Claim)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web claim redemption payload."));
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebClaimRedemptionResult>::Success(Claim) : TNuxieResult<FNuxieWebClaimRedemptionResult>::Failure(Failure));
+  });
+}
+static bool SerializeBreakoutRequest(const FNuxieWebBreakoutRequest& Request, NuxieWire::FObject& Out) {
+  if (!Nonempty(Request.ExperienceId) || !Nonempty(Request.ProductId)) return false;
+  auto Obj = Args();
+  Obj->SetStringField(TEXT("experienceId"), Request.ExperienceId);
+  Obj->SetStringField(TEXT("productId"), Request.ProductId);
+  if (Nonempty(Request.VariantId)) Obj->SetStringField(TEXT("variantId"), Request.VariantId);
+  if (Nonempty(Request.Locale)) Obj->SetStringField(TEXT("locale"), Request.Locale);
+  if (Nonempty(Request.CustomerEmail)) Obj->SetStringField(TEXT("customerEmail"), Request.CustomerEmail);
+  if (Request.ScreenState.Num() > 0) {
+    NuxieWire::FObject StateObj;
+    if (!NuxieWire::EncodeScalars(Request.ScreenState, StateObj)) return false;
+    Obj->SetObjectField(TEXT("screenState"), StateObj);
+  }
+  Out = MoveTemp(Obj);
+  return true;
+}
+void UNuxieSubsystem::PrepareWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  NuxieWire::FObject Payload;
+  FNuxieError Error;
+  if (!SerializeBreakoutRequest(Request, Payload)) Error = Invalid(TEXT("Breakout request requires ExperienceId, ProductId, and finite ScreenState scalars."));
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebBreakoutSession>::Failure(Error)); }); return; }
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("request"), NuxieWire::Json(Payload));
+  Session->Call(TEXT("prepareWebBreakout"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebBreakoutSession Breakout;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebBreakoutSession(Value, Breakout)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web breakout session payload."));
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebBreakoutSession>::Success(Breakout) : TNuxieResult<FNuxieWebBreakoutSession>::Failure(Failure));
+  });
+}
+void UNuxieSubsystem::OpenWebBreakout(const FNuxieWebBreakoutSession& BreakoutSession, FNuxieCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  if (!Nonempty(BreakoutSession.BreakoutId) || !Nonempty(BreakoutSession.EntryUrl) || BreakoutSession.ExpiresAtMs < 0) {
+    Fail(Completion, Invalid(TEXT("Breakout session requires BreakoutId, EntryUrl, and non-negative ExpiresAtMs.")));
+    return;
+  }
+  if (!Session) { Fail(Completion, NotConfigured()); return; }
+  auto Payload = Args();
+  Payload->SetStringField(TEXT("breakoutId"), BreakoutSession.BreakoutId);
+  Payload->SetStringField(TEXT("entryUrl"), BreakoutSession.EntryUrl);
+  Payload->SetNumberField(TEXT("expiresAtMs"), static_cast<double>(BreakoutSession.ExpiresAtMs));
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("breakoutSession"), NuxieWire::Json(Payload));
+  Session->Call(TEXT("openWebBreakout"), Arguments, false, VoidReply(MoveTemp(Completion)));
+}
+void UNuxieSubsystem::StartWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  NuxieWire::FObject Payload;
+  FNuxieError Error;
+  if (!SerializeBreakoutRequest(Request, Payload)) Error = Invalid(TEXT("Breakout request requires ExperienceId, ProductId, and finite ScreenState scalars."));
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebBreakoutSession>::Failure(Error)); }); return; }
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("request"), NuxieWire::Json(Payload));
+  Session->Call(TEXT("startWebBreakout"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebBreakoutSession Breakout;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebBreakoutSession(Value, Breakout)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web breakout session payload."));
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebBreakoutSession>::Success(Breakout) : TNuxieResult<FNuxieWebBreakoutSession>::Failure(Failure));
+  });
+}
 FNuxieStatus UNuxieSubsystem::GetStatus() const { return Session ? Session->Status : FNuxieStatus(); }
 FNuxieFeatureSnapshot UNuxieSubsystem::GetFeatureSnapshot() const { return Session ? Session->Features : FNuxieFeatureSnapshot(); }
 FNuxieFeatureState UNuxieSubsystem::GetFeatureState(const FString& FeatureId) const {

@@ -22,17 +22,6 @@ FString Json(const FObject& Value) { FString R; if (Value) FJsonSerializer::Seri
 FNuxieError Error(ENuxieErrorCode Code, const FString& Message, const FString& NativeCode) {
   FNuxieError R; R.Code=Code; R.Message=Message; R.NativeCode=NativeCode; return R;
 }
-FNuxieError NativeError(const FObject& Value) {
-  FString Code,Message;
-  if (!Value || !Value->TryGetStringField(TEXT("code"),Code) || !Value->TryGetStringField(TEXT("message"),Message)) return Error(ENuxieErrorCode::InvalidResponse,TEXT("Malformed native error"));
-  ENuxieErrorCode Kind=ENuxieErrorCode::NativeError;
-  if (Code==TEXT("invalidArgument")) Kind=ENuxieErrorCode::InvalidArgument;
-  else if (Code==TEXT("incompatibleBridge")) Kind=ENuxieErrorCode::IncompatibleBridge;
-  else if (Code==TEXT("alreadyConfigured")) Kind=ENuxieErrorCode::AlreadyConfigured;
-  else if (Code==TEXT("engineAlreadyAttached")) Kind=ENuxieErrorCode::SessionInUse;
-  else if (Code==TEXT("sessionExpired")) Kind=ENuxieErrorCode::SDKShutdown;
-  return Error(Kind,Message,Code);
-}
 static bool Integer(const FObject& V,const TCHAR* Key,int64& Out,bool Positive=false) {
   double N; if(!V->TryGetNumberField(Key,N)||!FMath::IsFinite(N)||N!=FMath::FloorToDouble(N)||FMath::Abs(N)>9007199254740991.0||(Positive&&N<=0))return false;
   Out=static_cast<int64>(N); return true;
@@ -42,6 +31,35 @@ static bool NullableInteger(const FObject& V,const TCHAR* Key,bool& Present,int6
   Present=(*Found)->Type!=EJson::Null;
   if(!Present) { Out=0; return true; }
   return Integer(V,Key,Out);
+}
+static bool OptionalString(const FObject& Object, const TCHAR* Key, bool& Present, FString& String) {
+  const auto* Value = Object->Values.Find(Key);
+  Present = Value && (*Value)->Type != EJson::Null;
+  return !Present || (*Value)->TryGetString(String);
+}
+FNuxieError NativeError(const FObject& Value) {
+  FString Code,Message;
+  if (!Value || !Value->TryGetStringField(TEXT("code"),Code) || !Value->TryGetStringField(TEXT("message"),Message)) return Error(ENuxieErrorCode::InvalidResponse,TEXT("Malformed native error"));
+  ENuxieErrorCode Kind=ENuxieErrorCode::NativeError;
+  if (Code==TEXT("invalidArgument")) Kind=ENuxieErrorCode::InvalidArgument;
+  else if (Code==TEXT("incompatibleBridge")) Kind=ENuxieErrorCode::IncompatibleBridge;
+  else if (Code==TEXT("alreadyConfigured")) Kind=ENuxieErrorCode::AlreadyConfigured;
+  else if (Code==TEXT("engineAlreadyAttached")) Kind=ENuxieErrorCode::SessionInUse;
+  else if (Code==TEXT("sessionExpired")) Kind=ENuxieErrorCode::SDKShutdown;
+  FNuxieError Out = Error(Kind,Message,Code);
+  Out.Details = Properties(Value);
+  bool bWebFunnel = false;
+  if (Value->TryGetBoolField(TEXT("isWebFunnelError"), bWebFunnel) && bWebFunnel) {
+    Out.bIsWebFunnelError = true;
+    int64 StatusVal = 0;
+    if (NullableInteger(Value, TEXT("statusCode"), Out.bHasStatusCode, StatusVal) && Out.bHasStatusCode) {
+      Out.StatusCode = static_cast<int32>(StatusVal);
+    }
+    OptionalString(Value, TEXT("manageUrl"), Out.bHasManageUrl, Out.ManageUrl);
+    NullableInteger(Value, TEXT("retryAfterMs"), Out.bHasRetryAfterMs, Out.RetryAfterMs);
+    Value->TryGetBoolField(TEXT("isRetryable"), Out.bIsRetryable);
+  }
+  return Out;
 }
 static bool NullableString(const FObject& V,const TCHAR* Key,bool& Present,FString& Out) {
   auto Found=V->Values.Find(Key); if(!Found) return false;
@@ -110,10 +128,97 @@ bool Scalars(const FObject& Value, TMap<FString, FNuxieScalar>& Out) {
   }
   Out = MoveTemp(Result); return true;
 }
-static bool OptionalString(const FObject& Object, const TCHAR* Key, bool& Present, FString& String) {
-  const auto* Value = Object->Values.Find(Key);
-  Present = Value && (*Value)->Type != EJson::Null;
-  return !Present || (*Value)->TryGetString(String);
+bool EncodeScalars(const TMap<FString, FNuxieScalar>& In, FObject& Out) {
+  auto Root = MakeShared<FJsonObject>();
+  for (const auto& Pair : In) {
+    auto Tagged = MakeShared<FJsonObject>();
+    switch (Pair.Value.Kind) {
+      case ENuxieScalarKind::String:
+        Tagged->SetStringField(TEXT("kind"), TEXT("string"));
+        Tagged->SetStringField(TEXT("value"), Pair.Value.String);
+        break;
+      case ENuxieScalarKind::Integer:
+        Tagged->SetStringField(TEXT("kind"), TEXT("integer"));
+        Tagged->SetStringField(TEXT("value"), FString::Printf(TEXT("%lld"), Pair.Value.Integer));
+        break;
+      case ENuxieScalarKind::Number:
+        if (!FMath::IsFinite(Pair.Value.Number)) return false;
+        Tagged->SetStringField(TEXT("kind"), TEXT("number"));
+        Tagged->SetNumberField(TEXT("value"), Pair.Value.Number);
+        break;
+      case ENuxieScalarKind::Boolean:
+        Tagged->SetStringField(TEXT("kind"), TEXT("boolean"));
+        Tagged->SetBoolField(TEXT("value"), Pair.Value.Boolean);
+        break;
+      default:
+        return false;
+    }
+    Root->SetObjectField(Pair.Key, Tagged);
+  }
+  Out = MoveTemp(Root);
+  return true;
+}
+bool WebClaimRedemption(const FObject& V, FNuxieWebClaimRedemptionResult& Out) {
+  if (!V || !V->TryGetStringField(TEXT("status"), Out.Status) || !V->TryGetStringField(TEXT("outcome"), Out.Outcome) || !V->TryGetStringField(TEXT("kind"), Out.Kind)) return false;
+  Out.bIsBreakoutReturn = Out.Kind == TEXT("breakout_return");
+  bool bExplicitBreakout = false;
+  if (V->TryGetBoolField(TEXT("isBreakoutReturn"), bExplicitBreakout)) Out.bIsBreakoutReturn = bExplicitBreakout;
+  if (!OptionalString(V, TEXT("personId"), Out.bHasPersonId, Out.PersonId)) return false;
+  if (!OptionalString(V, TEXT("verifiedEmail"), Out.bHasVerifiedEmail, Out.VerifiedEmail)) return false;
+  if (!OptionalString(V, TEXT("stripeCustomerId"), Out.bHasStripeCustomerId, Out.StripeCustomerId)) return false;
+  if (!OptionalString(V, TEXT("breakoutId"), Out.bHasBreakoutId, Out.BreakoutId)) return false;
+  Out.Entitlements.Empty();
+  const FObject* EntObj = nullptr;
+  if (V->TryGetObjectField(TEXT("entitlements"), EntObj) && EntObj) {
+    for (const auto& Pair : (*EntObj)->Values) {
+      bool bFlag = false;
+      if (!Pair.Value->TryGetBool(bFlag)) return false;
+      Out.Entitlements.Add(FString(Pair.Key.ToView()), bFlag);
+    }
+  }
+  Out.Features.Empty();
+  const FObject* FeatObj = nullptr;
+  if (V->TryGetObjectField(TEXT("features"), FeatObj) && FeatObj) {
+    for (const auto& Pair : (*FeatObj)->Values) {
+      const FObject* Item = nullptr;
+      if (!Pair.Value->TryGetObject(Item) || !Item) return false;
+      FNuxieWebClaimFeatureAccess Access;
+      if (!(*Item)->TryGetBoolField(TEXT("active"), Access.bActive)) return false;
+      (*Item)->TryGetBoolField(TEXT("unlimited"), Access.bUnlimited);
+      if ((*Item)->Values.Contains(TEXT("balance")) && !NullableInteger(*Item, TEXT("balance"), Access.bHasBalance, Access.Balance)) return false;
+      if ((*Item)->Values.Contains(TEXT("endsAtMs")) && !NullableInteger(*Item, TEXT("endsAtMs"), Access.bHasEndsAt, Access.EndsAtMs)) return false;
+      Out.Features.Add(FString(Pair.Key.ToView()), Access);
+    }
+  }
+  const auto* RawCtx = V->Values.Find(TEXT("webContext"));
+  Out.bHasWebContext = RawCtx && (*RawCtx)->Type != EJson::Null;
+  Out.WebContext = FNuxieWebClaimContext();
+  if (Out.bHasWebContext) {
+    const FObject* Ctx = nullptr;
+    if (!(*RawCtx)->TryGetObject(Ctx) || !Ctx) return false;
+    if (!OptionalString(*Ctx, TEXT("experienceId"), Out.WebContext.bHasExperienceId, Out.WebContext.ExperienceId)) return false;
+    if (!OptionalString(*Ctx, TEXT("productId"), Out.WebContext.bHasProductId, Out.WebContext.ProductId)) return false;
+    if (!OptionalString(*Ctx, TEXT("returnScreen"), Out.WebContext.bHasReturnScreen, Out.WebContext.ReturnScreen)) return false;
+    const FObject* Quiz = nullptr;
+    if ((*Ctx)->TryGetObjectField(TEXT("quizAnswers"), Quiz) && Quiz && !Scalars(*Quiz, Out.WebContext.QuizAnswers)) return false;
+    const FObject* Attr = nullptr;
+    if ((*Ctx)->TryGetObjectField(TEXT("attribution"), Attr) && Attr) {
+      for (const auto& Pair : (*Attr)->Values) {
+        FString Val;
+        if (!Pair.Value->TryGetString(Val)) return false;
+        Out.WebContext.Attribution.Add(FString(Pair.Key.ToView()), Val);
+      }
+    }
+    const FObject* Vals = nullptr;
+    if ((*Ctx)->TryGetObjectField(TEXT("values"), Vals) && Vals && !Scalars(*Vals, Out.WebContext.Values)) return false;
+  }
+  return true;
+}
+bool WebBreakoutSession(const FObject& V, FNuxieWebBreakoutSession& Out) {
+  return V
+    && V->TryGetStringField(TEXT("breakoutId"), Out.BreakoutId) && !Out.BreakoutId.IsEmpty()
+    && V->TryGetStringField(TEXT("entryUrl"), Out.EntryUrl) && !Out.EntryUrl.IsEmpty()
+    && Integer(V, TEXT("expiresAtMs"), Out.ExpiresAtMs) && Out.ExpiresAtMs >= 0;
 }
 bool Product(const FObject& V, FNuxieStoreProduct& P) {
   if (!V || !V->TryGetStringField(TEXT("platform"), P.Platform) || (P.Platform != TEXT("ios") && P.Platform != TEXT("android")) || !V->TryGetStringField(TEXT("productId"), P.ProductId) || P.ProductId.IsEmpty() || !V->TryGetStringField(TEXT("storeProductId"), P.StoreProductId) || P.StoreProductId.IsEmpty()) return false;
