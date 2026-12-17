@@ -159,6 +159,30 @@ out.mkdir(parents=True, exist_ok=True)
                 prepare(self.root, ['android'])
         self.assertFalse((self.root / '.native/android').exists())
 
+    def test_policy_v2_runs_pinned_producer_without_host_qualification_file(self):
+        with patch.dict(os.environ, {'NUXIE_CI_RUNNER_POLICY_VERSION': '2', 'NUXIE_CI_RUNNER_PROFILE': 'linux-native'}):
+            selected = prepare(self.root, ['android'])
+        self.assertEqual(selected, {'android': self.root / '.native/artifacts/android/sdk-artifacts.json'})
+        invocation = json.loads((self.root / '.native/artifacts/android/invocation.json').read_text())
+        self.assertEqual(invocation['NUX_RUNTIME_USE_LOCAL'], '0')
+        self.assertEqual(invocation['NUX_MACHINE_USE_LOCAL'], '0')
+        self.assertFalse((self.root / '.native/android/scripts/bazel/__pycache__').exists())
+
+    def test_symlinked_native_paths_refuse_without_running_producer(self):
+        outside = Path(self.temporary.name) / 'outside'
+        outside.mkdir()
+        native = self.root / '.native'
+        native.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'symlinked native'):
+            prepare(self.root, ['android'])
+        self.assertEqual(list(outside.iterdir()), [])
+        native.unlink()
+        native.mkdir()
+        (native / '.prepare.lock').symlink_to(outside / 'lock')
+        with self.assertRaisesRegex(ValueError, 'symlinked native'):
+            prepare(self.root, ['android'])
+        self.assertFalse((outside / 'lock').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -269,7 +269,7 @@
     "//scripts/bazel:native_artifacts.bzl%native_artifacts": {
       "general": {
         "bzlTransitiveDigest": "j0JYZ4LQMo77FLQD8Tut7fCizDfHQq9wawxSddafOsg=",
-        "usagesDigest": "PjIwdMQ6yus4GdcBBtaOvnnRfrCqeKK8ZJtED2h5foM=",
+        "usagesDigest": "xtURuYwp3Mc2V2uzEV4S712QKcV6a223Y4A2t+vxx8s=",
         "recordedInputs": [
           "REPO_MAPPING:,bridge_maven rules_jvm_external++maven+bridge_maven"
         ],
