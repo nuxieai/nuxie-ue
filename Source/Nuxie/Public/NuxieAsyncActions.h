@@ -10,6 +10,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieFeatureSuccess, const FNuxieFe
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieSpendSuccess, const FNuxieSpendResult&, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieRefreshFeaturesSuccess, const FNuxieFeatureCollection&, Features);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieNavigateSuccess, bool, bHandled);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebClaimCheckSuccess, bool, bCanHandle);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieOptionalWebClaimSuccess, const FNuxieOptionalWebClaimRedemption&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebClaimSuccess, const FNuxieWebClaimRedemptionResult&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebBreakoutSuccess, const FNuxieWebBreakoutSession&, Session);
 
 UCLASS()
 class NUXIE_API UNuxieConfigureAsyncAction : public UBlueprintAsyncActionBase {
@@ -173,4 +177,111 @@ private:
   UPROPERTY() TObjectPtr<UObject> Context;
   bool bActivated = false;
   UPROPERTY() FString Url;
+};
+
+UCLASS()
+class NUXIE_API UNuxieCanHandleWebClaimUrlAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebClaimCheckSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="CanHandleWebClaimUrl (Nuxie)"))
+  static UNuxieCanHandleWebClaimUrlAsyncAction* CanHandleWebClaimUrl(UObject* WorldContextObject, const FString& Url, const FString& ClaimQueryParameter = TEXT(""));
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FString Url;
+  UPROPERTY() FString ClaimQueryParameter;
+};
+
+UCLASS()
+class NUXIE_API UNuxieHandleDeepLinkAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieOptionalWebClaimSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="HandleDeepLink (Nuxie)"))
+  static UNuxieHandleDeepLinkAsyncAction* HandleDeepLink(UObject* WorldContextObject, const FString& Url, const FString& ClaimQueryParameter = TEXT(""));
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FString Url;
+  UPROPERTY() FString ClaimQueryParameter;
+};
+
+UCLASS()
+class NUXIE_API UNuxieHandleIntentAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieOptionalWebClaimSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="HandleIntent (Nuxie)"))
+  static UNuxieHandleIntentAsyncAction* HandleIntent(UObject* WorldContextObject, const FString& ClaimQueryParameter = TEXT(""));
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FString ClaimQueryParameter;
+};
+
+UCLASS()
+class NUXIE_API UNuxieRedeemWebClaimAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebClaimSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="RedeemWebClaim (Nuxie)"))
+  static UNuxieRedeemWebClaimAsyncAction* RedeemWebClaim(UObject* WorldContextObject, const FString& Token);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FString Token;
+};
+
+UCLASS()
+class NUXIE_API UNuxiePrepareWebBreakoutAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="PrepareWebBreakout (Nuxie)"))
+  static UNuxiePrepareWebBreakoutAsyncAction* PrepareWebBreakout(UObject* WorldContextObject, const FNuxieWebBreakoutRequest& Request);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FNuxieWebBreakoutRequest Request;
+};
+
+UCLASS()
+class NUXIE_API UNuxieOpenWebBreakoutAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="OpenWebBreakout (Nuxie)"))
+  static UNuxieOpenWebBreakoutAsyncAction* OpenWebBreakout(UObject* WorldContextObject, const FNuxieWebBreakoutSession& BreakoutSession);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FNuxieWebBreakoutSession BreakoutSession;
+};
+
+UCLASS()
+class NUXIE_API UNuxieStartWebBreakoutAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutSuccess Success;
+  UPROPERTY(BlueprintAssignable) FNuxieAsyncFailure Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="StartWebBreakout (Nuxie)"))
+  static UNuxieStartWebBreakoutAsyncAction* StartWebBreakout(UObject* WorldContextObject, const FNuxieWebBreakoutRequest& Request);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FNuxieWebBreakoutRequest Request;
 };

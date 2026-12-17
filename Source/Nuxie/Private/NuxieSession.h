@@ -19,6 +19,7 @@ public:
   static bool HasDeferredCallbacks();
   static bool HasNativeOwner();
   static void ShutdownFor(UNuxieSubsystem* Owner, FNuxieCompletion Completion);
+  static void CanHandleWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCheckCompletion Completion);
   void Shutdown(FNuxieCompletion Completion);
   void DetachOwner();
   void ChangeIdentity(const FString& Method, NuxieWire::FObject Arguments, FNuxieCompletion Completion);
