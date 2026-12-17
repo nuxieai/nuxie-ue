@@ -28,6 +28,7 @@ let package = Package(
     .target(
       name: "NuxieUnrealBridge",
       dependencies: [
+        .product(name: "Nux", package: "nuxie-ios"),
         .product(name: "Nuxie", package: "nuxie-ios"),
       ]
     ),

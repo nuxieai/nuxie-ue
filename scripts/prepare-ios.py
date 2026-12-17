@@ -23,8 +23,8 @@ info = plistlib.loads((product / 'Info.plist').read_bytes())
 for item in info['AvailableLibraries']:
     selected = 'simulator' if item.get('SupportedPlatformVariant') == 'simulator' else 'ios'
     framework = product / item['LibraryIdentifier'] / item['LibraryPath']
-    if framework.suffix != '.framework' or not (framework / 'Nuxie_Nuxie.bundle').is_dir():
-        raise ValueError('The prepared bridge slice must include its native resource bundle')
+    if framework.suffix != '.framework' or not (framework / 'Nuxie_Nuxie.bundle').is_dir() or not (framework / 'Nuxie_NuxEngine.bundle').is_dir():
+        raise ValueError('The prepared bridge slice must include its native resource bundles')
     destination = root / 'ThirdParty/IOS/lib' / selected
     destination.mkdir(parents=True, exist_ok=True)
     output = destination / 'NuxieUnrealBridge.embeddedframework.zip'

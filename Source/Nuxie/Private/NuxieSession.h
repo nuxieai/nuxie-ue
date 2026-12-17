@@ -30,7 +30,6 @@ public:
   FNuxieIdentity Identity;
 private:
   TWeakObjectPtr<UNuxieSubsystem> Owner;
-  TUniquePtr<INuxieNativeTransport> Transport;
   FString SessionId;
   FString Configuration;
   TWeakObjectPtr<UObject> Controller;
