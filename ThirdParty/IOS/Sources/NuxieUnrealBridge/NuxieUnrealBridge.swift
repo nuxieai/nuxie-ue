@@ -67,7 +67,7 @@ public final class NuxieUnrealRuntime: NSObject {
           try await self.standalone.preload(sourceJson: try required(arguments, "sourceJson"))
           resolve(nil); return
         case "nuxPresent":
-          try self.standalone.present(startPayloadJson: try required(arguments, "startPayloadJson"))
+          try await self.standalone.present(startPayloadJson: try required(arguments, "startPayloadJson"))
           resolve(nil); return
         case "nuxUpdateResources":
           try self.standalone.updateResources(sessionId: try required(arguments, "sessionId"), resourcesJson: try required(arguments, "resourcesJson"))

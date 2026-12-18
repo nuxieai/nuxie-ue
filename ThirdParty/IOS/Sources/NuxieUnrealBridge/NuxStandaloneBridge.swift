@@ -51,6 +51,9 @@ internal final class UnrealNuxStandaloneBridge: @unchecked Sendable {
   @MainActor
   private var canceledBeforePresent: [String] = []
 
+  @MainActor
+  private var detachGeneration: UInt64 = 0
+
   init(emitJSON: @escaping @Sendable (String) -> Bool) {
     self.emitJSON = emitJSON
   }
@@ -76,12 +79,27 @@ internal final class UnrealNuxStandaloneBridge: @unchecked Sendable {
   }
 
   @MainActor
-  func present(startPayloadJson: String) throws {
+  func present(startPayloadJson: String) async throws {
     let payload = try Self.decodeJSONObject(startPayloadJson, label: "startPayload")
     let parsed = try parseSessionStart(payload)
+    let startGeneration = detachGeneration
     if let idx = canceledBeforePresent.firstIndex(of: parsed.sessionId) {
       canceledBeforePresent.remove(at: idx)
       throw Self.bridgeFailure("operationTimeout", "Presentation request timed out before native present executed.")
+    }
+    let stabilized = await waitForPendingModalTransitions(
+      sessionId: parsed.sessionId,
+      startGeneration: startGeneration
+    )
+    guard detachGeneration == startGeneration else {
+      throw Self.bridgeFailure("runtimeDetached", "Unreal bridge detached before presentation started.")
+    }
+    if let idx = canceledBeforePresent.firstIndex(of: parsed.sessionId) {
+      canceledBeforePresent.remove(at: idx)
+      throw Self.bridgeFailure("operationTimeout", "Presentation request timed out before native present executed.")
+    }
+    guard stabilized else {
+      throw Self.bridgeFailure("hostTransitionInProgress", "Host view controller is still completing a modal transition.")
     }
     guard let host = Self.topMostViewController() else {
       throw Self.bridgeFailure("noHostViewController", "No active iOS view controller is available to present Nux.")
@@ -206,10 +224,13 @@ internal final class UnrealNuxStandaloneBridge: @unchecked Sendable {
     products.forEach { $0.continuation.resume(returning: .failure(NuxStoreError.other(reason))) }
     hasCalls.forEach { $0.continuation.resume(returning: .failure(NuxStoreError.other(reason))) }
     statuses.forEach { $0.continuation.resume(returning: .failed) }
-    // Release active session handles synchronously on MainActor without invoking
+    // Tear down active session handles synchronously on MainActor without invoking
     // `handle.dismiss()` so persisted checkpoints survive teardown and a
     // subsequent GameInstance's `nuxPresent` cannot race with stale cleanup.
+    detachGeneration &+= 1
+    let active = Array(sessions.values)
     sessions.removeAll()
+    active.forEach { $0.handle.teardown() }
   }
 
   private func cancelPending(sessionId: String, reason: String) {
@@ -821,6 +842,25 @@ internal final class UnrealNuxStandaloneBridge: @unchecked Sendable {
       return (code, nuxError.errorDescription ?? String(describing: nuxError))
     }
     return ("nuxError", error.localizedDescription)
+  }
+
+  @MainActor
+  private func waitForPendingModalTransitions(
+    sessionId: String,
+    startGeneration: UInt64
+  ) async -> Bool {
+    let deadline = Date().addingTimeInterval(0.5)
+    while detachGeneration == startGeneration && !canceledBeforePresent.contains(sessionId) {
+      guard let top = Self.topMostViewController() else { return true }
+      if top.transitionCoordinator == nil && !top.isBeingDismissed && !top.isBeingPresented {
+        return true
+      }
+      if Date() >= deadline {
+        return false
+      }
+      try? await Task.sleep(nanoseconds: 16_000_000)
+    }
+    return false
   }
 
   @MainActor
