@@ -18,7 +18,8 @@ Include `NuxieSubsystem.h` and obtain the subsystem from your `UGameInstance`. A
 | CanHandleWebClaimUrl | FNuxieWebClaimCheckCompletion | Url, ClaimQueryParameter (safe before Configure) |
 | HandleDeepLink | FNuxieOptionalWebClaimCompletion | Url, ClaimQueryParameter |
 | HandleIntent | FNuxieOptionalWebClaimCompletion | ClaimQueryParameter (Android launch/resume Intent; empty on iOS) |
-| RedeemWebClaim | FNuxieWebClaimCompletion | Token |
+| RedeemWebClaimUrl | FNuxieWebClaimCompletion | Url, ClaimQueryParameter |
+| RedeemWebClaimToken | FNuxieWebClaimCompletion | Token |
 | PrepareWebSession | FNuxieWebSessionCompletion | FNuxieWebSessionRequest |
 | OpenWebSession | FNuxieWebSessionCompletion / FNuxieCompletion | FNuxieWebSessionRequest or prepared FNuxieWebSession (`OpenPreparedWebSession` in Blueprint) |
 | GetWebSessionStatus | FNuxieWebSessionStatusCompletion | SessionId |
@@ -30,7 +31,7 @@ Each async Blueprint node has typed Success and Failure delegates. The C++ compl
 
 Synchronous reads: `GetStatus`, `Diagnose`, `GetFeatureSnapshot`, `GetFeatureState`.
 
-Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnAppAction`, `OnWebClaimRedeemed`, `OnError`.
+Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnAppAction`, `OnWebClaimRedeemed`, `OnWebClaimFailed`, `OnError`.
 
 Structured Web2App and Web Surface Session errors populate `FNuxieError::bIsWebFunnelError`, `StatusCode`, `ManageUrl`, `RetryAfterMs`, and `bIsRetryable`.
 

@@ -32,10 +32,17 @@ static bool NullableInteger(const FObject& V,const TCHAR* Key,bool& Present,int6
   if(!Present) { Out=0; return true; }
   return Integer(V,Key,Out);
 }
+static bool OptionalInteger(const FObject& V,const TCHAR* Key,bool& Present,int64& Out) {
+  auto Found=V->Values.Find(Key);
+  Present=Found && (*Found)->Type!=EJson::Null;
+  if(!Present) { Out=0; return true; }
+  return Integer(V,Key,Out);
+}
 static bool OptionalString(const FObject& Object, const TCHAR* Key, bool& Present, FString& String) {
   const auto* Value = Object->Values.Find(Key);
   Present = Value && (*Value)->Type != EJson::Null;
-  return !Present || (*Value)->TryGetString(String);
+  if (!Present) { String.Reset(); return true; }
+  return (*Value)->TryGetString(String);
 }
 FNuxieError NativeError(const FObject& Value) {
   FString Code,Message;
@@ -52,11 +59,12 @@ FNuxieError NativeError(const FObject& Value) {
   if (Value->TryGetBoolField(TEXT("isWebFunnelError"), bWebFunnel) && bWebFunnel) {
     Out.bIsWebFunnelError = true;
     int64 StatusVal = 0;
-    if (NullableInteger(Value, TEXT("statusCode"), Out.bHasStatusCode, StatusVal) && Out.bHasStatusCode) {
-      Out.StatusCode = static_cast<int32>(StatusVal);
+    if (OptionalInteger(Value, TEXT("statusCode"), Out.bHasStatusCode, StatusVal) && Out.bHasStatusCode) {
+      if (StatusVal >= MIN_int32 && StatusVal <= MAX_int32) Out.StatusCode = static_cast<int32>(StatusVal);
+      else Out.bHasStatusCode = false;
     }
     OptionalString(Value, TEXT("manageUrl"), Out.bHasManageUrl, Out.ManageUrl);
-    NullableInteger(Value, TEXT("retryAfterMs"), Out.bHasRetryAfterMs, Out.RetryAfterMs);
+    OptionalInteger(Value, TEXT("retryAfterMs"), Out.bHasRetryAfterMs, Out.RetryAfterMs);
     Value->TryGetBoolField(TEXT("isRetryable"), Out.bIsRetryable);
   }
   return Out;
@@ -204,6 +212,7 @@ static bool OptionalReturnMode(const FObject& V, const TCHAR* Key, bool& Present
   return ParseWebReturnMode(Raw, Out);
 }
 bool WebClaimRedemption(const FObject& V, FNuxieWebClaimRedemptionResult& Out) {
+  Out = FNuxieWebClaimRedemptionResult();
   if (!V || !V->TryGetStringField(TEXT("status"), Out.Status) || !V->TryGetStringField(TEXT("outcome"), Out.Outcome) || !V->TryGetStringField(TEXT("kind"), Out.Kind)) return false;
   Out.bIsWebSessionReturn = Out.Kind == TEXT("web_session_return");
   bool bExplicitWebSession = false;
@@ -271,6 +280,7 @@ bool WebClaimRedemption(const FObject& V, FNuxieWebClaimRedemptionResult& Out) {
   return true;
 }
 bool WebSession(const FObject& V, FNuxieWebSession& Out) {
+  Out = FNuxieWebSession();
   return V
     && V->TryGetStringField(TEXT("sessionId"), Out.SessionId) && !Out.SessionId.IsEmpty()
     && V->TryGetStringField(TEXT("sessionUrl"), Out.SessionUrl) && !Out.SessionUrl.IsEmpty()
@@ -278,6 +288,7 @@ bool WebSession(const FObject& V, FNuxieWebSession& Out) {
     && OptionalString(V, TEXT("precreatedStripeSessionId"), Out.bHasPrecreatedStripeSessionId, Out.PrecreatedStripeSessionId);
 }
 bool WebSessionStatus(const FObject& V, FNuxieWebSessionStatus& Out) {
+  Out = FNuxieWebSessionStatus();
   FString StatusRaw;
   if (!V
     || !V->TryGetStringField(TEXT("sessionId"), Out.SessionId) || Out.SessionId.IsEmpty()

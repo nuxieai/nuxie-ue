@@ -32,6 +32,10 @@ final class NuxieDelegateBridge: NuxieDelegate {
   func nuxie(_ sdk: NuxieSDK, didRedeemWebClaim result: WebClaimRedemptionResult) {
     emit("webClaimRedeemed", webClaimRedemptionDictionary(result))
   }
+
+  func nuxie(_ sdk: NuxieSDK, didFailWebClaim error: WebFunnelError) {
+    emit("webClaimFailed", webFunnelErrorDictionary(error))
+  }
 }
 
 func featureAccessDictionary(_ access: FeatureAccess) -> [String: Any] {
@@ -68,6 +72,22 @@ func webJSONValueToFoundation(_ value: WebJSONValue) -> Any {
   case .array(let arr): return arr.map(webJSONValueToFoundation)
   case .object(let dict): return dict.mapValues(webJSONValueToFoundation)
   }
+}
+
+func webFunnelErrorDictionary(_ error: WebFunnelError) -> [String: Any] {
+  var dict: [String: Any] = [
+    "isWebFunnelError": true,
+    "code": error.code,
+    "message": error.message,
+    "isRetryable": error.isRetryable,
+  ]
+  if let statusCode = error.statusCode { dict["statusCode"] = statusCode }
+  if let manageURL = error.manageURL { dict["manageUrl"] = manageURL.absoluteString }
+  if let retryAfter = error.retryAfter {
+    let ms = (retryAfter * 1_000).rounded()
+    if ms.isFinite && ms >= 0 && ms < Double(Int64.max) { dict["retryAfterMs"] = Int64(ms) }
+  }
+  return dict
 }
 
 func webClaimRedemptionDictionary(_ result: WebClaimRedemptionResult) -> [String: Any] {

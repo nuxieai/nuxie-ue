@@ -193,7 +193,20 @@ public final class NuxieUnrealRuntime: NSObject {
         case "handleIntent":
           _ = try object(arguments["options"])
           resolve(try encode(["result": NSNull()]))
-        case "redeemWebClaim":
+        case "redeemWebClaimUrl":
+          let rawUrl = try required(arguments, "url")
+          let options = try object(arguments["options"])
+          let param = try optionalString(options["claimQueryParameter"])
+          guard let url = URL(string: rawUrl) else {
+            throw WebFunnelError(
+              code: "invalid_url",
+              message: "URL does not carry a valid web claim token.",
+              isRetryable: false
+            )
+          }
+          let result = try await sdk.redeemWebClaim(url: url, claimQueryParameter: param)
+          resolve(try encode(webClaimRedemptionDictionary(result)))
+        case "redeemWebClaimToken":
           let token = try required(arguments, "token")
           let result = try await sdk.redeemWebClaim(token: token)
           resolve(try encode(webClaimRedemptionDictionary(result)))
@@ -205,11 +218,22 @@ public final class NuxieUnrealRuntime: NSObject {
         case "openWebSession":
           let request = try parseWebSessionRequest(try object(arguments["request"]))
           let opened = try await sdk.openWebSession(request)
-          self.cacheWebSession(opened)
+          self.evictWebSession(opened.sessionId)
           resolve(try encode(webSessionDictionary(opened)))
         case "openPreparedWebSession":
-          let resolved = try self.resolveWebSession(try object(arguments["webSession"]))
-          try await sdk.openWebSession(resolved)
+          let activeSession = self.session
+          let startGeneration = sdk.features.snapshot.identityGeneration
+          let resolved = try self.takeWebSession(try object(arguments["webSession"]))
+          do {
+            try await sdk.openWebSession(resolved)
+          } catch {
+            if let webError = error as? WebFunnelError, webError.isRetryable,
+               Self.owner === self, self.session == activeSession,
+               sdk.features.snapshot.identityGeneration == startGeneration {
+              self.cacheWebSession(resolved)
+            }
+            throw error
+          }
           resolve(nil)
         case "getWebSessionStatus":
           let sessionId = try required(arguments, "sessionId")
@@ -247,19 +271,8 @@ public final class NuxieUnrealRuntime: NSObject {
           if Self.owner === self { Self.owner = nil; NuxieSDK.shared.delegate = nil }
         }
         if let webError = error as? WebFunnelError {
-          var userInfo: [String: Any] = [
-            "isWebFunnelError": true,
-            "code": webError.code,
-            "message": webError.message,
-            "isRetryable": webError.isRetryable,
-            NSLocalizedDescriptionKey: webError.message,
-          ]
-          if let statusCode = webError.statusCode { userInfo["statusCode"] = statusCode }
-          if let manageURL = webError.manageURL { userInfo["manageUrl"] = manageURL.absoluteString }
-          if let retryAfter = webError.retryAfter {
-            let ms = (retryAfter * 1_000).rounded()
-            if ms.isFinite && ms >= 0 && ms < Double(Int64.max) { userInfo["retryAfterMs"] = Int64(ms) }
-          }
+          var userInfo = webFunnelErrorDictionary(webError)
+          userInfo[NSLocalizedDescriptionKey] = webError.message
           let nsError = NSError(domain: "ai.nuxie.webfunnel", code: webError.statusCode ?? 1, userInfo: userInfo)
           reject(webError.code, webError.message, nsError)
           return
@@ -271,12 +284,22 @@ public final class NuxieUnrealRuntime: NSObject {
     }
   }
 
-  @MainActor private func cacheWebSession(_ session: WebSession) {
-    if cachedWebSessions[session.sessionId] == nil { cachedWebSessionOrder.append(session.sessionId) }
+  @MainActor func cacheWebSession(_ session: WebSession) {
+    if let index = cachedWebSessionOrder.firstIndex(of: session.sessionId) {
+      cachedWebSessionOrder.remove(at: index)
+    }
+    cachedWebSessionOrder.append(session.sessionId)
     cachedWebSessions[session.sessionId] = session
     while cachedWebSessionOrder.count > 64 {
       let oldest = cachedWebSessionOrder.removeFirst()
       cachedWebSessions.removeValue(forKey: oldest)
+    }
+  }
+
+  @MainActor func evictWebSession(_ sessionId: String) {
+    cachedWebSessions.removeValue(forKey: sessionId)
+    if let index = cachedWebSessionOrder.firstIndex(of: sessionId) {
+      cachedWebSessionOrder.remove(at: index)
     }
   }
 
@@ -285,7 +308,7 @@ public final class NuxieUnrealRuntime: NSObject {
     cachedWebSessionOrder.removeAll()
   }
 
-  @MainActor private func resolveWebSession(_ input: [String: Any]) throws -> WebSession {
+  @MainActor func takeWebSession(_ input: [String: Any]) throws -> WebSession {
     let sessionId = try required(input, "sessionId")
     let rawUrl = try required(input, "sessionUrl")
     guard let sessionUrl = URL(string: rawUrl) else { throw failure("invalidArgument", "Invalid sessionUrl") }
@@ -295,6 +318,7 @@ public final class NuxieUnrealRuntime: NSObject {
        cached.sessionUrl.absoluteString == sessionUrl.absoluteString,
        Int64((cached.expiresAt.timeIntervalSince1970 * 1_000).rounded()) == expiresAtMs,
        cached.precreatedStripeSessionId == precreatedStripeSessionId {
+      evictWebSession(sessionId)
       return cached
     }
     throw WebFunnelError(

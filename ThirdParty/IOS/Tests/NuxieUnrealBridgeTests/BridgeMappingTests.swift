@@ -171,4 +171,58 @@ final class BridgeMappingTests: XCTestCase {
     XCTAssertEqual(statusDict["completedAtMs"] as? Int64, 1_799_999_000_000)
     XCTAssertEqual(statusDict["expiresAtMs"] as? Int64, 1_800_000_000_000)
   }
+
+  @MainActor
+  func testDelegateBridgeForwardsWebClaimFailure() {
+    var emittedName: String?
+    var emittedPayload: [String: Any]?
+    let delegate = NuxieDelegateBridge { name, payload in
+      emittedName = name
+      emittedPayload = payload
+    }
+    delegate.nuxie(
+      NuxieSDK.shared,
+      didFailWebClaim: WebFunnelError(
+        code: "claim_expired",
+        message: "Expired",
+        statusCode: 410,
+        manageURL: URL(string: "https://calm.nuxie.app/manage"),
+        retryAfter: 2.5,
+        isRetryable: false
+      )
+    )
+    XCTAssertEqual(emittedName, "webClaimFailed")
+    XCTAssertEqual(emittedPayload?["code"] as? String, "claim_expired")
+    XCTAssertEqual(emittedPayload?["statusCode"] as? Int, 410)
+    XCTAssertEqual(emittedPayload?["manageUrl"] as? String, "https://calm.nuxie.app/manage")
+    XCTAssertEqual(emittedPayload?["retryAfterMs"] as? Int64, 2500)
+    XCTAssertEqual(emittedPayload?["isWebFunnelError"] as? Bool, true)
+  }
+
+  @MainActor
+  func testPreparedWebSessionCacheConsumesOnce() throws {
+    let runtime = NuxieUnrealRuntime()
+    let session = WebSession(
+      sessionId: "wss_once",
+      sessionUrl: URL(string: "https://calm.nuxie.app/s/once")!,
+      expiresAt: Date(timeIntervalSince1970: 1_900_000_000),
+      precreatedStripeSessionId: "cs_once"
+    )
+    let wire: [String: Any] = [
+      "sessionId": "wss_once",
+      "sessionUrl": "https://calm.nuxie.app/s/once",
+      "expiresAtMs": Int64(1_900_000_000_000),
+      "precreatedStripeSessionId": "cs_once",
+    ]
+    runtime.cacheWebSession(session)
+    let resolved = try runtime.takeWebSession(wire)
+    XCTAssertEqual(resolved.sessionId, "wss_once")
+
+    XCTAssertThrowsError(try runtime.takeWebSession(wire)) { error in
+      guard let webError = error as? WebFunnelError else {
+        return XCTFail("Expected WebFunnelError")
+      }
+      XCTAssertEqual(webError.code, "web_session_identity_mismatch")
+    }
+  }
 }
