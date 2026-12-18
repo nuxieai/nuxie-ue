@@ -4,10 +4,20 @@ import ai.nuxie.sdk.billing.RestoreResult
 import ai.nuxie.sdk.features.FeatureAccess
 import ai.nuxie.sdk.features.FeatureInfo
 import ai.nuxie.sdk.features.SpendResult
+import ai.nuxie.sdk.webfunnel.WebClaimRedemptionResult
+import ai.nuxie.sdk.webfunnel.WebReturnMode
+import ai.nuxie.sdk.webfunnel.WebSession
+import ai.nuxie.sdk.webfunnel.WebSessionLifecycleStatus
+import ai.nuxie.sdk.webfunnel.WebSessionStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
 class BridgeContractsTest {
   @Test fun missingControllerReplyTimesOut() = runBlocking {
     val bridge = NuxiePurchaseDelegateBridge({ _, _ -> true }, timeoutMs = 10)
@@ -81,5 +91,64 @@ class BridgeContractsTest {
     assertEquals("4", snapshotWire["identityGeneration"])
     assertEquals("9", snapshotWire["revision"])
     assertEquals("ready", snapshotWire["state"])
+  }
+
+  @Test fun webSurfaceSessionAndClaimWireMapsRetainAllFields() {
+    val claim = WebClaimRedemptionResult(
+      status = "redeemed",
+      outcome = "merged",
+      kind = "web_session_return",
+      personId = "per_1",
+      entitlements = mapOf("pro" to true),
+      customerProperties = mapOf("tier" to "yearly", "steps" to 3),
+      authoredExperienceId = "onboarding",
+      returnRoute = "/done",
+      returnParams = mapOf("plan" to "yearly"),
+      returnMode = WebReturnMode.REPLACE,
+      persistedState = mapOf("paid" to true, "note" to null),
+      sessionId = "wss_123",
+      cancelled = false,
+    )
+    val claimJson = toJsonObject(claim.toWire())
+    assertEquals("web_session_return", claimJson.getString("kind"))
+    assertEquals(true, claimJson.getBoolean("isWebSessionReturn"))
+    assertEquals("onboarding", claimJson.getString("authoredExperienceId"))
+    assertEquals("/done", claimJson.getString("returnRoute"))
+    assertEquals("replace", claimJson.getString("returnMode"))
+    assertEquals("wss_123", claimJson.getString("sessionId"))
+    assertEquals(false, claimJson.getBoolean("cancelled"))
+    assertTrue(claimJson.getJSONObject("persistedState").isNull("note"))
+
+    val session = WebSession(
+      sessionId = "wss_123",
+      sessionUrl = "https://calm.nuxie.app/s/tok",
+      expiresAtMillis = 1800000000000L,
+      precreatedStripeSessionId = "cs_test_1",
+    )
+    val sessionJson = toJsonObject(session.toWire())
+    assertEquals("wss_123", sessionJson.getString("sessionId"))
+    assertEquals("https://calm.nuxie.app/s/tok", sessionJson.getString("sessionUrl"))
+    assertEquals(1800000000000L, sessionJson.getLong("expiresAtMs"))
+    assertEquals("cs_test_1", sessionJson.getString("precreatedStripeSessionId"))
+
+    val status = WebSessionStatus(
+      sessionId = "wss_123",
+      status = WebSessionLifecycleStatus.COMPLETED,
+      authoredExperienceId = "onboarding",
+      targetRoute = "checkout",
+      returnRoute = "/done",
+      returnParams = mapOf("plan" to "yearly"),
+      returnMode = WebReturnMode.GO,
+      persistedState = mapOf("paid" to true),
+      claimToken = "tok_9",
+      completedAtMillis = 1799999000000L,
+      expiresAtMillis = 1800000000000L,
+    )
+    val statusJson = toJsonObject(status.toWire())
+    assertEquals("completed", statusJson.getString("status"))
+    assertEquals("go", statusJson.getString("returnMode"))
+    assertEquals("tok_9", statusJson.getString("claimToken"))
+    assertEquals(1799999000000L, statusJson.getLong("completedAtMs"))
+    assertEquals(1800000000000L, statusJson.getLong("expiresAtMs"))
   }
 }

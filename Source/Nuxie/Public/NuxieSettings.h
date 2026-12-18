@@ -13,6 +13,5 @@ public:
   UPROPERTY(Config, EditAnywhere, Category="Nuxie") ENuxieEnvironment Environment = ENuxieEnvironment::Production;
   UPROPERTY(Config, EditAnywhere, Category="Nuxie") ENuxieLogLevel LogLevel = ENuxieLogLevel::Warning;
   UPROPERTY(Config, EditAnywhere, Category="Nuxie") bool bExperiencesEnabled = true;
-  UPROPERTY(Config, EditAnywhere, Category="Nuxie") ENuxieWebCheckoutRouting WebCheckoutRouting = ENuxieWebCheckoutRouting::ExperienceControlled;
   UFUNCTION(BlueprintPure, Category="Nuxie") static FNuxieOptions GetProjectOptions();
 };

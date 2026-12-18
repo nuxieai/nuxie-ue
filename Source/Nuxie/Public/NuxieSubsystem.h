@@ -36,10 +36,13 @@ public:
   void HandleDeepLink(const FString& Url, const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion);
   void HandleIntent(const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion);
   void RedeemWebClaim(const FString& Token, FNuxieWebClaimCompletion Completion);
-  void PrepareWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion);
-  void OpenWebBreakout(const FNuxieWebBreakoutSession& BreakoutSession, FNuxieCompletion Completion);
-  void StartWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion);
+  void PrepareWebSession(const FNuxieWebSessionRequest& Request, FNuxieWebSessionCompletion Completion);
+  void OpenWebSession(const FNuxieWebSessionRequest& Request, FNuxieWebSessionCompletion Completion);
+  void OpenWebSession(const FNuxieWebSession& WebSession, FNuxieCompletion Completion);
+  void GetWebSessionStatus(const FString& SessionId, FNuxieWebSessionStatusCompletion Completion);
+  void ReconcilePendingWebSession(FNuxieCompletion Completion);
   UFUNCTION(BlueprintPure, Category="Nuxie") FNuxieStatus GetStatus() const;
+  UFUNCTION(BlueprintPure, Category="Nuxie") FNuxieDiagnostics Diagnose() const;
   UFUNCTION(BlueprintPure, Category="Nuxie|Features") FNuxieFeatureSnapshot GetFeatureSnapshot() const;
   UFUNCTION(BlueprintPure, Category="Nuxie|Features") FNuxieFeatureState GetFeatureState(const FString& FeatureId) const;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieStatusEvent OnStatusChanged;

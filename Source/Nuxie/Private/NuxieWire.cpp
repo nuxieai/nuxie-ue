@@ -158,15 +158,59 @@ bool EncodeScalars(const TMap<FString, FNuxieScalar>& In, FObject& Out) {
   Out = MoveTemp(Root);
   return true;
 }
+static bool ParseWebReturnMode(const FString& Raw, ENuxieWebReturnMode& Out) {
+  if (Raw == TEXT("push")) { Out = ENuxieWebReturnMode::Push; return true; }
+  if (Raw == TEXT("replace")) { Out = ENuxieWebReturnMode::Replace; return true; }
+  if (Raw == TEXT("go")) { Out = ENuxieWebReturnMode::Go; return true; }
+  return false;
+}
+static bool ParseWebSessionLifecycleStatus(const FString& Raw, ENuxieWebSessionLifecycleStatus& Out) {
+  if (Raw == TEXT("prepared")) { Out = ENuxieWebSessionLifecycleStatus::Prepared; return true; }
+  if (Raw == TEXT("opened")) { Out = ENuxieWebSessionLifecycleStatus::Opened; return true; }
+  if (Raw == TEXT("completed")) { Out = ENuxieWebSessionLifecycleStatus::Completed; return true; }
+  if (Raw == TEXT("cancelled")) { Out = ENuxieWebSessionLifecycleStatus::Cancelled; return true; }
+  if (Raw == TEXT("expired")) { Out = ENuxieWebSessionLifecycleStatus::Expired; return true; }
+  return false;
+}
+static bool OptionalStringMap(const FObject& V, const TCHAR* Key, bool& Present, TMap<FString, FString>& Out) {
+  Out.Empty();
+  const auto* Found = V->Values.Find(Key);
+  Present = Found && (*Found)->Type != EJson::Null;
+  if (!Present) return true;
+  const FObject* Obj = nullptr;
+  if (!(*Found)->TryGetObject(Obj) || !Obj) return false;
+  for (const auto& Pair : (*Obj)->Values) {
+    FString Val;
+    if (!Pair.Value->TryGetString(Val)) return false;
+    Out.Add(FString(Pair.Key.ToView()), Val);
+  }
+  return true;
+}
+static bool OptionalProperties(const FObject& V, const TCHAR* Key, bool& Present, FNuxieProperties& Out) {
+  Out = FNuxieProperties();
+  const auto* Found = V->Values.Find(Key);
+  Present = Found && (*Found)->Type != EJson::Null;
+  if (!Present) return true;
+  const FObject* Obj = nullptr;
+  if (!(*Found)->TryGetObject(Obj) || !Obj) return false;
+  FString Err;
+  return FNuxieProperties::TryParse(Json(*Obj), Out, Err);
+}
+static bool OptionalReturnMode(const FObject& V, const TCHAR* Key, bool& Present, ENuxieWebReturnMode& Out) {
+  Out = ENuxieWebReturnMode::Push;
+  FString Raw;
+  if (!OptionalString(V, Key, Present, Raw)) return false;
+  if (!Present) return true;
+  return ParseWebReturnMode(Raw, Out);
+}
 bool WebClaimRedemption(const FObject& V, FNuxieWebClaimRedemptionResult& Out) {
   if (!V || !V->TryGetStringField(TEXT("status"), Out.Status) || !V->TryGetStringField(TEXT("outcome"), Out.Outcome) || !V->TryGetStringField(TEXT("kind"), Out.Kind)) return false;
-  Out.bIsBreakoutReturn = Out.Kind == TEXT("breakout_return");
-  bool bExplicitBreakout = false;
-  if (V->TryGetBoolField(TEXT("isBreakoutReturn"), bExplicitBreakout)) Out.bIsBreakoutReturn = bExplicitBreakout;
+  Out.bIsWebSessionReturn = Out.Kind == TEXT("web_session_return");
+  bool bExplicitWebSession = false;
+  if (V->TryGetBoolField(TEXT("isWebSessionReturn"), bExplicitWebSession)) Out.bIsWebSessionReturn = bExplicitWebSession;
   if (!OptionalString(V, TEXT("personId"), Out.bHasPersonId, Out.PersonId)) return false;
   if (!OptionalString(V, TEXT("verifiedEmail"), Out.bHasVerifiedEmail, Out.VerifiedEmail)) return false;
   if (!OptionalString(V, TEXT("stripeCustomerId"), Out.bHasStripeCustomerId, Out.StripeCustomerId)) return false;
-  if (!OptionalString(V, TEXT("breakoutId"), Out.bHasBreakoutId, Out.BreakoutId)) return false;
   Out.Entitlements.Empty();
   const FObject* EntObj = nullptr;
   if (V->TryGetObjectField(TEXT("entitlements"), EntObj) && EntObj) {
@@ -190,6 +234,8 @@ bool WebClaimRedemption(const FObject& V, FNuxieWebClaimRedemptionResult& Out) {
       Out.Features.Add(FString(Pair.Key.ToView()), Access);
     }
   }
+  bool bHasCustomerProps = false;
+  if (!OptionalProperties(V, TEXT("customerProperties"), bHasCustomerProps, Out.CustomerProperties)) return false;
   const auto* RawCtx = V->Values.Find(TEXT("webContext"));
   Out.bHasWebContext = RawCtx && (*RawCtx)->Type != EJson::Null;
   Out.WebContext = FNuxieWebClaimContext();
@@ -212,13 +258,47 @@ bool WebClaimRedemption(const FObject& V, FNuxieWebClaimRedemptionResult& Out) {
     const FObject* Vals = nullptr;
     if ((*Ctx)->TryGetObjectField(TEXT("values"), Vals) && Vals && !Scalars(*Vals, Out.WebContext.Values)) return false;
   }
+  if (!OptionalString(V, TEXT("authoredExperienceId"), Out.bHasAuthoredExperienceId, Out.AuthoredExperienceId)) return false;
+  if (!OptionalString(V, TEXT("returnRoute"), Out.bHasReturnRoute, Out.ReturnRoute)) return false;
+  if (!OptionalStringMap(V, TEXT("returnParams"), Out.bHasReturnParams, Out.ReturnParams)) return false;
+  if (!OptionalReturnMode(V, TEXT("returnMode"), Out.bHasReturnMode, Out.ReturnMode)) return false;
+  if (!OptionalProperties(V, TEXT("persistedState"), Out.bHasPersistedState, Out.PersistedState)) return false;
+  if (!OptionalString(V, TEXT("sessionId"), Out.bHasSessionId, Out.SessionId)) return false;
+  Out.bCancelled = false;
+  if (const auto* CancelledVal = V->Values.Find(TEXT("cancelled")); CancelledVal && (*CancelledVal)->Type != EJson::Null) {
+    if (!(*CancelledVal)->TryGetBool(Out.bCancelled)) return false;
+  }
   return true;
 }
-bool WebBreakoutSession(const FObject& V, FNuxieWebBreakoutSession& Out) {
+bool WebSession(const FObject& V, FNuxieWebSession& Out) {
   return V
-    && V->TryGetStringField(TEXT("breakoutId"), Out.BreakoutId) && !Out.BreakoutId.IsEmpty()
-    && V->TryGetStringField(TEXT("entryUrl"), Out.EntryUrl) && !Out.EntryUrl.IsEmpty()
-    && Integer(V, TEXT("expiresAtMs"), Out.ExpiresAtMs) && Out.ExpiresAtMs >= 0;
+    && V->TryGetStringField(TEXT("sessionId"), Out.SessionId) && !Out.SessionId.IsEmpty()
+    && V->TryGetStringField(TEXT("sessionUrl"), Out.SessionUrl) && !Out.SessionUrl.IsEmpty()
+    && Integer(V, TEXT("expiresAtMs"), Out.ExpiresAtMs) && Out.ExpiresAtMs >= 0
+    && OptionalString(V, TEXT("precreatedStripeSessionId"), Out.bHasPrecreatedStripeSessionId, Out.PrecreatedStripeSessionId);
+}
+bool WebSessionStatus(const FObject& V, FNuxieWebSessionStatus& Out) {
+  FString StatusRaw;
+  if (!V
+    || !V->TryGetStringField(TEXT("sessionId"), Out.SessionId) || Out.SessionId.IsEmpty()
+    || !V->TryGetStringField(TEXT("status"), StatusRaw) || !ParseWebSessionLifecycleStatus(StatusRaw, Out.Status)
+    || !Integer(V, TEXT("expiresAtMs"), Out.ExpiresAtMs) || Out.ExpiresAtMs < 0) {
+    return false;
+  }
+  if (!OptionalString(V, TEXT("authoredExperienceId"), Out.bHasAuthoredExperienceId, Out.AuthoredExperienceId)) return false;
+  if (!OptionalString(V, TEXT("targetRoute"), Out.bHasTargetRoute, Out.TargetRoute)) return false;
+  if (!OptionalString(V, TEXT("returnRoute"), Out.bHasReturnRoute, Out.ReturnRoute)) return false;
+  if (!OptionalStringMap(V, TEXT("returnParams"), Out.bHasReturnParams, Out.ReturnParams)) return false;
+  if (!OptionalReturnMode(V, TEXT("returnMode"), Out.bHasReturnMode, Out.ReturnMode)) return false;
+  if (!OptionalProperties(V, TEXT("persistedState"), Out.bHasPersistedState, Out.PersistedState)) return false;
+  if (!OptionalString(V, TEXT("claimToken"), Out.bHasClaimToken, Out.ClaimToken)) return false;
+  Out.bHasCompletedAt = false;
+  Out.CompletedAtMs = 0;
+  if (V->Values.Contains(TEXT("completedAtMs"))) {
+    if (!NullableInteger(V, TEXT("completedAtMs"), Out.bHasCompletedAt, Out.CompletedAtMs)) return false;
+    if (Out.bHasCompletedAt && Out.CompletedAtMs < 0) return false;
+  }
+  return true;
 }
 bool Product(const FObject& V, FNuxieStoreProduct& P) {
   if (!V || !V->TryGetStringField(TEXT("platform"), P.Platform) || (P.Platform != TEXT("ios") && P.Platform != TEXT("android")) || !V->TryGetStringField(TEXT("productId"), P.ProductId) || P.ProductId.IsEmpty() || !V->TryGetStringField(TEXT("storeProductId"), P.StoreProductId) || P.StoreProductId.IsEmpty()) return false;

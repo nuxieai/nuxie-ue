@@ -19,6 +19,7 @@ FNuxieProperties Properties(const FObject& Value);
 bool Scalars(const FObject& Value, TMap<FString, FNuxieScalar>& Out);
 bool EncodeScalars(const TMap<FString, FNuxieScalar>& In, FObject& Out);
 bool WebClaimRedemption(const FObject& Value, FNuxieWebClaimRedemptionResult& Out);
-bool WebBreakoutSession(const FObject& Value, FNuxieWebBreakoutSession& Out);
+bool WebSession(const FObject& Value, FNuxieWebSession& Out);
+bool WebSessionStatus(const FObject& Value, FNuxieWebSessionStatus& Out);
 bool Product(const FObject& Value, FNuxieStoreProduct& Out);
 }

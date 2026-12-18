@@ -6,10 +6,11 @@ import ai.nuxie.sdk.billing.RestoreResult
 import ai.nuxie.sdk.features.FeatureAccess
 import ai.nuxie.sdk.features.FeatureInfo
 import ai.nuxie.sdk.features.SpendResult
-import ai.nuxie.sdk.webfunnel.WebBreakoutRequest
-import ai.nuxie.sdk.webfunnel.WebBreakoutSession
 import ai.nuxie.sdk.webfunnel.WebClaimRedemptionResult
 import ai.nuxie.sdk.webfunnel.WebFunnelException
+import ai.nuxie.sdk.webfunnel.WebSession
+import ai.nuxie.sdk.webfunnel.WebSessionRequest
+import ai.nuxie.sdk.webfunnel.WebSessionStatus
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,7 +29,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   @Volatile private var session: String? = null
   private var snapshotJob: Job? = null
-  private val cachedBreakoutSessions = LinkedHashMap<String, WebBreakoutSession>()
+  private val cachedWebSessions = LinkedHashMap<String, WebSession>()
   private val purchases = NuxiePurchaseDelegateBridge(emitEvent = { name, value -> send(name, value) })
   private val standalone = UnrealNuxStandaloneBridge(
     applicationContext = context,
@@ -49,7 +50,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   fun attachActivity(activity: android.app.Activity) { activityReference = WeakReference(activity) }
   fun invalidate() {
     scope.launch {
-      snapshotJob?.cancel(); purchases.cancelPending("runtime_invalidated"); cachedBreakoutSessions.clear(); standalone.cancelAll("runtime_invalidated")
+      snapshotJob?.cancel(); purchases.cancelPending("runtime_invalidated"); cachedWebSessions.clear(); standalone.cancelAll("runtime_invalidated")
       session = null
       if (owner.get() === this@NuxieUnrealRuntime) { owner.clear(); if (Nuxie.listener === listener) Nuxie.listener = null }
       scope.cancel()
@@ -99,9 +100,11 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
         "handleDeepLink" -> handleDeepLink(s, a.getString("url"), a.getString("options"), promise)
         "handleIntent" -> handleIntent(s, a.getString("options"), promise)
         "redeemWebClaim" -> redeemWebClaim(s, a.getString("token"), promise)
-        "prepareWebBreakout" -> prepareWebBreakout(s, a.getString("request"), promise)
-        "openWebBreakout" -> openWebBreakout(s, a.getString("breakoutSession"), promise)
-        "startWebBreakout" -> startWebBreakout(s, a.getString("request"), promise)
+        "prepareWebSession" -> prepareWebSession(s, a.getString("request"), promise)
+        "openWebSession" -> openWebSession(s, a.getString("request"), promise)
+        "openPreparedWebSession" -> openPreparedWebSession(s, a.getString("webSession"), promise)
+        "getWebSessionStatus" -> getWebSessionStatus(s, a.getString("sessionId"), promise)
+        "reconcilePendingWebSession" -> reconcilePendingWebSession(s, promise)
         "hasFeature" -> hasFeature(s, a.getString("featureId"), a.getString("options"), promise)
         "spendFeature" -> spendFeature(s, a.getString("featureId"), a.getString("options"), promise)
         "refreshFeatures" -> refreshFeatures(s, promise)
@@ -115,7 +118,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     val attached = session ?: return false
     // Capture provenance on the native callback thread, before any game-thread dispatch.
     val generation = Nuxie.features.snapshot.value.identityGeneration.toString()
-    return callback.onMessage(JSONObject(mapOf("session" to attached, "identityGeneration" to generation,
+    return callback.onMessage(toJsonObject(mapOf("session" to attached, "identityGeneration" to generation,
       "name" to name, "payload" to payload)).toString())
   }
   private fun runStandalone(promise: Promise, block: suspend () -> Any?) {
@@ -151,7 +154,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     if (configurationKey != null && configurationKey != key) throw BridgeFailure("alreadyConfigured", "Shutdown before changing configuration")
     if (Nuxie.isSetup && configurationKey == null) throw BridgeFailure("alreadyConfigured", "Nuxie was configured outside Unreal")
     owner = WeakReference(this); session = attached
-    purchases.cancelPending("session_replaced"); snapshotJob?.cancel(); cachedBreakoutSessions.clear()
+    purchases.cancelPending("session_replaced"); snapshotJob?.cancel(); cachedWebSessions.clear()
     try {
       val activity = activityReference.get()?.takeUnless { it.isDestroyed }
         ?: throw BridgeFailure("missingActivity", "The Unreal Activity is no longer available")
@@ -162,11 +165,6 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
           "error" -> LogLevel.ERROR; "none" -> LogLevel.NONE; else -> LogLevel.WARN
         }
         experiencesEnabled = input.optBoolean("experiencesEnabled", true)
-        webCheckoutRouting = if (input.optString("webCheckoutRouting") == "prefer_web_breakout") {
-          WebCheckoutRouting.PREFER_WEB_BREAKOUT
-        } else {
-          WebCheckoutRouting.EXPERIENCE_CONTROLLED
-        }
         purchaseHandlingMode = if (input.optString("purchaseHandlingMode") == "observer") PurchaseHandlingMode.APP_MANAGED else PurchaseHandlingMode.NUXIE_MANAGED
         purchaseDelegate = if (input.optBoolean("externalBilling")) purchases else null
       }
@@ -188,18 +186,18 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     }
   }
   private fun shutdown(session: String, promise: Promise) = run(promise, session) {
-    snapshotJob?.cancel(); purchases.cancelPending("shutdown"); cachedBreakoutSessions.clear()
+    snapshotJob?.cancel(); purchases.cancelPending("shutdown"); cachedWebSessions.clear()
     withContext(Dispatchers.Default) { Nuxie.shutdownAndAwait() }
     if (Nuxie.listener === listener) Nuxie.listener = null
     this.session = null; owner.clear(); configurationKey = null; null
   }
   private fun identify(session: String, customerId: String, properties: String, promise: Promise) = run(promise, session) {
-    cachedBreakoutSessions.clear()
+    cachedWebSessions.clear()
     val options = JSONObject(properties)
     Nuxie.identify(customerId, options.optJSONObject("properties")?.toMap(), options.optJSONObject("propertiesSetOnce")?.toMap()); JSONObject(mapOf("snapshot" to Nuxie.features.snapshot.value.toWire(), "identity" to identityWire())).toString()
   }
   private fun reset(session: String, promise: Promise) = run(promise, session) {
-    cachedBreakoutSessions.clear()
+    cachedWebSessions.clear()
     Nuxie.reset()
     JSONObject(mapOf("snapshot" to Nuxie.features.snapshot.value.toWire(), "identity" to identityWire())).toString()
   }
@@ -219,32 +217,40 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   private fun handleDeepLink(session: String, url: String, options: String, promise: Promise) = run(promise, session) {
     val param = JSONObject(options).nullableString("claimQueryParameter")
     val result = Nuxie.handleDeepLink(url, param)
-    JSONObject(mapOf("result" to result?.toWire())).toString()
+    toJsonObject(mapOf("result" to result?.toWire())).toString()
   }
   private fun handleIntent(session: String, options: String, promise: Promise) = run(promise, session) {
     val activity = requireLiveActivity()
     val param = JSONObject(options).nullableString("claimQueryParameter")
     val result = Nuxie.handleIntent(activity.intent, param)
-    JSONObject(mapOf("result" to result?.toWire())).toString()
+    toJsonObject(mapOf("result" to result?.toWire())).toString()
   }
   private fun redeemWebClaim(session: String, token: String, promise: Promise) = run(promise, session) {
-    JSONObject(Nuxie.redeemWebClaim(token).toWire()).toString()
+    toJsonObject(Nuxie.redeemWebClaim(token).toWire()).toString()
   }
-  private fun prepareWebBreakout(session: String, request: String, promise: Promise) = run(promise, session) {
-    val prepared = Nuxie.prepareWebBreakout(parseBreakoutRequest(JSONObject(request)))
-    cacheBreakoutSession(prepared)
-    JSONObject(prepared.toWire()).toString()
+  private fun prepareWebSession(session: String, request: String, promise: Promise) = run(promise, session) {
+    val prepared = Nuxie.prepareWebSession(parseWebSessionRequest(JSONObject(request)))
+    cacheWebSession(prepared)
+    toJsonObject(prepared.toWire()).toString()
   }
-  private fun openWebBreakout(session: String, breakoutSession: String, promise: Promise) = run(promise, session) {
+  private fun openWebSession(session: String, request: String, promise: Promise) = run(promise, session) {
     val activity = requireLiveActivity()
-    Nuxie.openWebBreakout(activity, resolveBreakoutSession(JSONObject(breakoutSession)))
+    val opened = Nuxie.openWebSession(activity, parseWebSessionRequest(JSONObject(request)))
+    cacheWebSession(opened)
+    toJsonObject(opened.toWire()).toString()
+  }
+  private fun openPreparedWebSession(session: String, webSession: String, promise: Promise) = run(promise, session) {
+    val activity = requireLiveActivity()
+    Nuxie.openWebSession(activity, resolveWebSession(JSONObject(webSession)))
     null
   }
-  private fun startWebBreakout(session: String, request: String, promise: Promise) = run(promise, session) {
-    val activity = requireLiveActivity()
-    val started = Nuxie.startWebBreakout(activity, parseBreakoutRequest(JSONObject(request)))
-    cacheBreakoutSession(started)
-    JSONObject(started.toWire()).toString()
+  private fun getWebSessionStatus(session: String, sessionId: String, promise: Promise) = run(promise, session) {
+    if (sessionId.isBlank()) throw BridgeFailure("invalidArgument", "Missing or empty sessionId")
+    toJsonObject(Nuxie.getWebSessionStatus(sessionId).toWire()).toString()
+  }
+  private fun reconcilePendingWebSession(session: String, promise: Promise) = run(promise, session) {
+    Nuxie.reconcilePendingWebSession()
+    null
   }
   private fun requireLiveActivity(): android.app.Activity {
     val activity = activityReference.get()
@@ -253,24 +259,31 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     }
     return activity
   }
-  private fun cacheBreakoutSession(session: WebBreakoutSession) {
-    cachedBreakoutSessions.remove(session.breakoutId)
-    cachedBreakoutSessions[session.breakoutId] = session
-    while (cachedBreakoutSessions.size > 64) {
-      val oldest = cachedBreakoutSessions.keys.firstOrNull() ?: break
-      cachedBreakoutSessions.remove(oldest)
+  private fun cacheWebSession(session: WebSession) {
+    cachedWebSessions.remove(session.sessionId)
+    cachedWebSessions[session.sessionId] = session
+    while (cachedWebSessions.size > 64) {
+      val oldest = cachedWebSessions.keys.firstOrNull() ?: break
+      cachedWebSessions.remove(oldest)
     }
   }
-  private fun resolveBreakoutSession(input: JSONObject): WebBreakoutSession {
-    val breakoutId = input.nullableString("breakoutId") ?: throw BridgeFailure("invalidArgument", "Missing breakoutId")
-    val entryUrl = input.nullableString("entryUrl") ?: throw BridgeFailure("invalidArgument", "Missing entryUrl")
+  private fun resolveWebSession(input: JSONObject): WebSession {
+    val sessionId = input.nullableString("sessionId") ?: throw BridgeFailure("invalidArgument", "Missing sessionId")
+    val sessionUrl = input.nullableString("sessionUrl") ?: throw BridgeFailure("invalidArgument", "Missing sessionUrl")
     if (!input.has("expiresAtMs") || input.isNull("expiresAtMs")) throw BridgeFailure("invalidArgument", "Missing expiresAtMs")
     val expiresAtMs = input.getLong("expiresAtMs")
-    val cached = cachedBreakoutSessions[breakoutId]
-    if (cached != null && cached.entryUrl == entryUrl && cached.expiresAtMillis == expiresAtMs) return cached
+    val precreatedStripeSessionId = input.nullableString("precreatedStripeSessionId")
+    val cached = cachedWebSessions[sessionId]
+    if (cached != null &&
+      cached.sessionUrl == sessionUrl &&
+      cached.expiresAtMillis == expiresAtMs &&
+      cached.precreatedStripeSessionId == precreatedStripeSessionId
+    ) {
+      return cached
+    }
     throw WebFunnelException(
-      code = "breakout_identity_mismatch",
-      message = "Breakout checkout session is no longer active or belongs to a different account; prepare a fresh session.",
+      code = "web_session_identity_mismatch",
+      message = "Web session is no longer active or belongs to a different account; prepare a fresh session.",
       isRetryable = false,
     )
   }
@@ -344,11 +357,55 @@ private fun AppActionValue.toTaggedWire(): Map<String, Any> = when(this) {
   is AppActionValue.Double -> mapOf("kind" to "number", "value" to value)
   is AppActionValue.Bool -> mapOf("kind" to "boolean", "value" to value)
 }
+internal fun toJsonObject(map: Map<String, Any?>): JSONObject {
+  val obj = JSONObject()
+  for ((k, v) in map) obj.put(k, toJsonValue(v))
+  return obj
+}
+private fun toJsonValue(value: Any?): Any = when (value) {
+  null -> JSONObject.NULL
+  is JSONObject -> value
+  is JSONArray -> value
+  is Map<*, *> -> {
+    val obj = JSONObject()
+    for ((k, v) in value) {
+      if (k is String) obj.put(k, toJsonValue(v))
+    }
+    obj
+  }
+  is Iterable<*> -> {
+    val arr = JSONArray()
+    for (item in value) arr.put(toJsonValue(item))
+    arr
+  }
+  else -> value
+}
+private fun JSONObject.toStringMap(field: String): Map<String, String> {
+  val out = LinkedHashMap<String, String>()
+  val keys = keys()
+  while (keys.hasNext()) {
+    val key = keys.next()
+    val raw = get(key)
+    if (raw !is String) throw BridgeFailure("invalidArgument", "$field.$key must be a string")
+    out[key] = raw
+  }
+  return out
+}
+private fun validatePersistedState(value: Any?, depth: Int = 0) {
+  if (depth > 32) throw BridgeFailure("invalidArgument", "persistedState exceeds maximum nesting depth of 32")
+  when (value) {
+    null, is String, is Boolean, is Int, is Long -> Unit
+    is Number -> if (!value.toDouble().isFinite()) throw BridgeFailure("invalidArgument", "persistedState contains a non-finite number")
+    is List<*> -> value.forEach { validatePersistedState(it, depth + 1) }
+    is Map<*, *> -> value.values.forEach { validatePersistedState(it, depth + 1) }
+    else -> throw BridgeFailure("invalidArgument", "Unsupported JSON value in persistedState")
+  }
+}
 internal fun WebClaimRedemptionResult.toWire(): Map<String, Any?> = mapOf(
   "status" to status,
   "outcome" to outcome,
   "kind" to kind,
-  "isBreakoutReturn" to isBreakoutReturn,
+  "isWebSessionReturn" to isWebSessionReturn,
   "personId" to personId,
   "verifiedEmail" to verifiedEmail,
   "stripeCustomerId" to stripeCustomerId,
@@ -356,6 +413,7 @@ internal fun WebClaimRedemptionResult.toWire(): Map<String, Any?> = mapOf(
   "features" to features.mapValues { (_, access) ->
     mapOf("active" to access.active, "unlimited" to access.unlimited, "balance" to access.balance, "endsAtMs" to access.endsAtMillis)
   },
+  "customerProperties" to customerProperties,
   "webContext" to webContext?.let { ctx ->
     mapOf(
       "experienceId" to ctx.experienceId,
@@ -366,60 +424,52 @@ internal fun WebClaimRedemptionResult.toWire(): Map<String, Any?> = mapOf(
       "values" to ctx.values.mapValues { (_, v) -> v.toTaggedWire() },
     )
   },
-  "breakoutId" to breakoutId,
+  "authoredExperienceId" to authoredExperienceId,
+  "returnRoute" to returnRoute,
+  "returnParams" to returnParams,
+  "returnMode" to returnMode?.wireValue,
+  "persistedState" to persistedState,
+  "sessionId" to sessionId,
+  "cancelled" to cancelled,
 )
-internal fun WebBreakoutSession.toWire(): Map<String, Any?> = mapOf(
-  "breakoutId" to breakoutId,
-  "entryUrl" to entryUrl,
+internal fun WebSession.toWire(): Map<String, Any?> = mapOf(
+  "sessionId" to sessionId,
+  "sessionUrl" to sessionUrl,
+  "expiresAtMs" to expiresAtMillis,
+  "precreatedStripeSessionId" to precreatedStripeSessionId,
+)
+internal fun WebSessionStatus.toWire(): Map<String, Any?> = mapOf(
+  "sessionId" to sessionId,
+  "status" to status.wireValue,
+  "authoredExperienceId" to authoredExperienceId,
+  "targetRoute" to targetRoute,
+  "returnRoute" to returnRoute,
+  "returnParams" to returnParams,
+  "returnMode" to returnMode?.wireValue,
+  "persistedState" to persistedState,
+  "claimToken" to claimToken,
+  "completedAtMs" to completedAtMillis,
   "expiresAtMs" to expiresAtMillis,
 )
-private fun parseBreakoutRequest(input: JSONObject): WebBreakoutRequest {
-  val experienceId = input.nullableString("experienceId")?.trim()
-  val productId = input.nullableString("productId")?.trim()
-  if (experienceId.isNullOrEmpty() || productId.isNullOrEmpty()) throw BridgeFailure("invalidArgument", "experienceId and productId are required")
-  val state = LinkedHashMap<String, AppActionValue>()
-  input.optJSONObject("screenState")?.let { obj ->
-    val keys = obj.keys()
-    while (keys.hasNext()) {
-      val key = keys.next()
-      val item = obj.get(key)
-      state[key] = if (item is JSONObject && item.has("kind")) {
-        when (item.getString("kind")) {
-          "string" -> AppActionValue.String(item.getString("value"))
-          "integer" -> {
-            val l = item.getString("value").toLong()
-            AppActionValue.Int(l)
-          }
-          "number" -> {
-            val d = item.getDouble("value")
-            if (!d.isFinite()) throw BridgeFailure("invalidArgument", "screenState.$key must be finite")
-            AppActionValue.Double(d)
-          }
-          "boolean" -> AppActionValue.Bool(item.getBoolean("value"))
-          else -> throw BridgeFailure("invalidArgument", "Unknown scalar kind")
-        }
-      } else {
-        when (item) {
-          is String -> AppActionValue.String(item)
-          is Boolean -> AppActionValue.Bool(item)
-          is Int -> AppActionValue.Int(item.toLong())
-          is Long -> AppActionValue.Int(item)
-          is Number -> {
-            val dbl = item.toDouble()
-            if (!dbl.isFinite()) throw BridgeFailure("invalidArgument", "screenState.$key must be finite")
-            if (dbl % 1.0 == 0.0 && dbl >= -9007199254740991.0 && dbl <= 9007199254740991.0) AppActionValue.Int(dbl.toLong()) else AppActionValue.Double(dbl)
-          }
-          else -> throw BridgeFailure("invalidArgument", "screenState.$key must be a scalar value")
-        }
-      }
-    }
-  }
-  return WebBreakoutRequest(
-    experienceId = experienceId,
-    productId = productId,
-    variantId = input.nullableString("variantId"),
-    locale = input.nullableString("locale"),
-    screenState = state,
-    customerEmail = input.nullableString("customerEmail"),
+private fun parseWebSessionRequest(input: JSONObject): WebSessionRequest {
+  val targetParams = if (input.has("targetParams") && !input.isNull("targetParams")) {
+    val obj = input.optJSONObject("targetParams") ?: throw BridgeFailure("invalidArgument", "targetParams must be an object")
+    obj.toStringMap("targetParams")
+  } else null
+  val persistedState = if (input.has("persistedState") && !input.isNull("persistedState")) {
+    val obj = input.optJSONObject("persistedState") ?: throw BridgeFailure("invalidArgument", "persistedState must be an object")
+    obj.toMap().also { validatePersistedState(it, 1) }
+  } else null
+  return WebSessionRequest(
+    authoredExperienceId = input.nullableString("authoredExperienceId")?.trim()?.takeIf { it.isNotEmpty() },
+    experienceId = input.nullableString("experienceId")?.trim()?.takeIf { it.isNotEmpty() },
+    experienceVersionId = input.nullableString("experienceVersionId")?.trim()?.takeIf { it.isNotEmpty() },
+    targetRoute = input.nullableString("targetRoute")?.trim()?.takeIf { it.isNotEmpty() },
+    targetParams = targetParams,
+    targetQuery = input.nullableString("targetQuery")?.trim()?.takeIf { it.isNotEmpty() },
+    persistedState = persistedState,
+    productId = input.nullableString("productId")?.trim()?.takeIf { it.isNotEmpty() },
+    locale = input.nullableString("locale")?.trim()?.takeIf { it.isNotEmpty() },
+    customerEmail = input.nullableString("customerEmail")?.trim()?.takeIf { it.isNotEmpty() },
   )
 }

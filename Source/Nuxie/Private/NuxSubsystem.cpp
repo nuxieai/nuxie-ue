@@ -1,8 +1,11 @@
 #include "NuxSubsystem.h"
 #include "NuxJson.h"
 #include "NuxieSession.h"
+#include "NuxieSubsystem.h"
 #include "NuxieTransportRouter.h"
 #include "NuxieWire.h"
+#include "Engine/GameInstance.h"
+#include "HAL/PlatformProperties.h"
 #include "Misc/DateTime.h"
 #include "Misc/Guid.h"
 #include "UObject/StrongObjectPtr.h"
@@ -1465,4 +1468,45 @@ bool UNuxSubsystem::CompleteStoreStatus(const FString& RequestId, ENuxStorePurch
   PendingRequests.Remove(RequestId);
   PendingRequestMetas.Remove(RequestId);
   return true;
+}
+
+FNuxieDiagnostics UNuxSubsystem::Diagnose() const
+{
+  FNuxieDiagnostics Report;
+  if (const UGameInstance* GameInstance = GetGameInstance())
+  {
+    if (const UNuxieSubsystem* Cloud = GameInstance->GetSubsystem<UNuxieSubsystem>())
+    {
+      Report = Cloud->Diagnose();
+      Report.ActiveStandaloneSessions = ActiveHandles.Num();
+      return Report;
+    }
+  }
+  Report.WrapperVersion = TEXT("0.12.0");
+#if PLATFORM_IOS
+  Report.Platform = TEXT("iOS");
+#elif PLATFORM_ANDROID
+  Report.Platform = TEXT("Android");
+#else
+  Report.Platform = FString(FPlatformProperties::IniPlatformName());
+#endif
+  Report.bNativeAvailable = FNuxieTransportRouter::NativeAvailable();
+  Report.ExpectedBridgeContractVersion = 1;
+  Report.BridgeContractVersion = Report.bNativeAvailable ? FNuxieTransportRouter::BridgeVersion() : 0;
+  Report.bBridgeCompatible = Report.bNativeAvailable && Report.BridgeContractVersion == Report.ExpectedBridgeContractVersion;
+  Report.bHasActiveNativeOwner = FNuxieSession::HasNativeOwner();
+  Report.bHasActiveTransportConsumers = FNuxieTransportRouter::HasActiveConsumers();
+  Report.ActiveStandaloneSessions = ActiveHandles.Num();
+  if (!Report.bNativeAvailable)
+  {
+    Report.Warnings.Add(TEXT("Native Nuxie bridge is unavailable on this platform (expected iOS or Android client)."));
+  }
+  else if (!Report.bBridgeCompatible)
+  {
+    Report.Warnings.Add(FString::Printf(
+      TEXT("Native bridge contract mismatch: expected %d, found %d. Rebuild and stage matching native artifacts."),
+      Report.ExpectedBridgeContractVersion,
+      Report.BridgeContractVersion));
+  }
+  return Report;
 }

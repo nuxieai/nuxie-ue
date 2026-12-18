@@ -12,7 +12,10 @@ UENUM(BlueprintType)
 enum class ENuxieBillingMode : uint8 { Native, External };
 
 UENUM(BlueprintType)
-enum class ENuxieWebCheckoutRouting : uint8 { ExperienceControlled, PreferWebBreakout };
+enum class ENuxieWebReturnMode : uint8 { Push, Replace, Go };
+
+UENUM(BlueprintType)
+enum class ENuxieWebSessionLifecycleStatus : uint8 { Prepared, Opened, Completed, Cancelled, Expired };
 
 UENUM(BlueprintType)
 enum class ENuxieStatusKind : uint8 { Unconfigured, Configuring, Ready, ShuttingDown, Failed };
@@ -87,6 +90,27 @@ struct NUXIE_API FNuxieStatus
 };
 
 USTRUCT(BlueprintType)
+struct NUXIE_API FNuxieDiagnostics
+{
+  GENERATED_BODY()
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString WrapperVersion = TEXT("0.12.0");
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString NativeVersion;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString Platform;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bNativeAvailable = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") int32 ExpectedBridgeContractVersion = 1;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") int32 BridgeContractVersion = 0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bBridgeCompatible = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") ENuxieStatusKind Status = ENuxieStatusKind::Unconfigured;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bConfigured = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bIdentified = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bExternalPurchaseControllerBound = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bHasActiveNativeOwner = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bHasActiveTransportConsumers = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") int32 ActiveStandaloneSessions = 0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") TArray<FString> Warnings;
+};
+
+USTRUCT(BlueprintType)
 struct NUXIE_API FNuxieOptions
 {
   GENERATED_BODY()
@@ -95,7 +119,6 @@ struct NUXIE_API FNuxieOptions
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieEnvironment Environment = ENuxieEnvironment::Production;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieLogLevel LogLevel = ENuxieLogLevel::Warning;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") bool bExperiencesEnabled = true;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieWebCheckoutRouting WebCheckoutRouting = ENuxieWebCheckoutRouting::ExperienceControlled;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") ENuxieBillingMode BillingMode = ENuxieBillingMode::Native;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie") TObjectPtr<UObject> ExternalController = nullptr;
 };
@@ -259,7 +282,7 @@ struct NUXIE_API FNuxieWebClaimRedemptionResult
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString Status;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString Outcome;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString Kind;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bIsBreakoutReturn = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bIsWebSessionReturn = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasPersonId = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString PersonId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasVerifiedEmail = false;
@@ -268,10 +291,22 @@ struct NUXIE_API FNuxieWebClaimRedemptionResult
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString StripeCustomerId;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") TMap<FString, bool> Entitlements;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") TMap<FString, FNuxieWebClaimFeatureAccess> Features;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FNuxieProperties CustomerProperties;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasWebContext = false;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FNuxieWebClaimContext WebContext;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasBreakoutId = false;
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString BreakoutId;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasAuthoredExperienceId = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString AuthoredExperienceId;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasReturnRoute = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString ReturnRoute;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasReturnParams = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") TMap<FString, FString> ReturnParams;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasReturnMode = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") ENuxieWebReturnMode ReturnMode = ENuxieWebReturnMode::Push;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasPersistedState = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FNuxieProperties PersistedState;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasSessionId = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString SessionId;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bCancelled = false;
 };
 
 USTRUCT(BlueprintType)
@@ -283,24 +318,56 @@ struct NUXIE_API FNuxieOptionalWebClaimRedemption
 };
 
 USTRUCT(BlueprintType)
-struct NUXIE_API FNuxieWebBreakoutRequest
+struct NUXIE_API FNuxieWebSessionRequest
 {
   GENERATED_BODY()
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString AuthoredExperienceId;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString ExperienceId;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString ExperienceVersionId;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString TargetRoute;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") TMap<FString, FString> TargetParams;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString TargetQuery;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") bool bHasPersistedState = false;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FNuxieProperties PersistedState;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString ProductId;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString VariantId;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString Locale;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") TMap<FString, FNuxieScalar> ScreenState;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString CustomerEmail;
 };
 
 USTRUCT(BlueprintType)
-struct NUXIE_API FNuxieWebBreakoutSession
+struct NUXIE_API FNuxieWebSession
 {
   GENERATED_BODY()
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString BreakoutId;
-  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString EntryUrl;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString SessionId;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString SessionUrl;
   UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") int64 ExpiresAtMs = 0;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") bool bHasPrecreatedStripeSessionId = false;
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Nuxie|WebFunnel") FString PrecreatedStripeSessionId;
+};
+
+USTRUCT(BlueprintType)
+struct NUXIE_API FNuxieWebSessionStatus
+{
+  GENERATED_BODY()
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString SessionId;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") ENuxieWebSessionLifecycleStatus Status = ENuxieWebSessionLifecycleStatus::Prepared;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasAuthoredExperienceId = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString AuthoredExperienceId;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasTargetRoute = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString TargetRoute;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasReturnRoute = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString ReturnRoute;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasReturnParams = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") TMap<FString, FString> ReturnParams;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasReturnMode = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") ENuxieWebReturnMode ReturnMode = ENuxieWebReturnMode::Push;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasPersistedState = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FNuxieProperties PersistedState;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasClaimToken = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") FString ClaimToken;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") bool bHasCompletedAt = false;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") int64 CompletedAtMs = 0;
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|WebFunnel") int64 ExpiresAtMs = 0;
 };
 
 USTRUCT(BlueprintType)
@@ -388,4 +455,5 @@ using FNuxieNavigateCompletion = TDelegate<void(const TNuxieResult<bool>&)>;
 using FNuxieWebClaimCheckCompletion = TDelegate<void(const TNuxieResult<bool>&)>;
 using FNuxieOptionalWebClaimCompletion = TDelegate<void(const TNuxieResult<FNuxieOptionalWebClaimRedemption>&)>;
 using FNuxieWebClaimCompletion = TDelegate<void(const TNuxieResult<FNuxieWebClaimRedemptionResult>&)>;
-using FNuxieWebBreakoutCompletion = TDelegate<void(const TNuxieResult<FNuxieWebBreakoutSession>&)>;
+using FNuxieWebSessionCompletion = TDelegate<void(const TNuxieResult<FNuxieWebSession>&)>;
+using FNuxieWebSessionStatusCompletion = TDelegate<void(const TNuxieResult<FNuxieWebSessionStatus>&)>;

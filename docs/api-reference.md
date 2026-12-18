@@ -19,19 +19,20 @@ Include `NuxieSubsystem.h` and obtain the subsystem from your `UGameInstance`. A
 | HandleDeepLink | FNuxieOptionalWebClaimCompletion | Url, ClaimQueryParameter |
 | HandleIntent | FNuxieOptionalWebClaimCompletion | ClaimQueryParameter (Android launch/resume Intent; empty on iOS) |
 | RedeemWebClaim | FNuxieWebClaimCompletion | Token |
-| PrepareWebBreakout | FNuxieWebBreakoutCompletion | FNuxieWebBreakoutRequest |
-| OpenWebBreakout | FNuxieCompletion | FNuxieWebBreakoutSession |
-| StartWebBreakout | FNuxieWebBreakoutCompletion | FNuxieWebBreakoutRequest |
+| PrepareWebSession | FNuxieWebSessionCompletion | FNuxieWebSessionRequest |
+| OpenWebSession | FNuxieWebSessionCompletion / FNuxieCompletion | FNuxieWebSessionRequest or prepared FNuxieWebSession (`OpenPreparedWebSession` in Blueprint) |
+| GetWebSessionStatus | FNuxieWebSessionStatusCompletion | SessionId |
+| ReconcilePendingWebSession | FNuxieCompletion | None |
 
 Each async Blueprint node has typed Success and Failure delegates. The C++ completion types use Unreal `TDelegate` and support `CreateWeakLambda`.
 
 `Observe Nuxie Feature(FeatureId)` returns a cancellable observer and typed `StateChanged` events, including readiness, missing access, customer, generation and revision. Bind before activation; cancel on widget destruction. Subsystem teardown cancels it automatically.
 
-Synchronous reads: `GetStatus`, `GetFeatureSnapshot`, `GetFeatureState`.
+Synchronous reads: `GetStatus`, `Diagnose`, `GetFeatureSnapshot`, `GetFeatureState`.
 
 Events: `OnStatusChanged`, `OnIdentityChanged`, `OnFeaturesChanged`, `OnAppAction`, `OnWebClaimRedeemed`, `OnError`.
 
-`FNuxieOptions::WebCheckoutRouting` configures native Experience `purchase()` routing (`ENuxieWebCheckoutRouting::ExperienceControlled` by default, or `PreferWebBreakout`). Structured Web2App/Breakout errors populate `FNuxieError::bIsWebFunnelError`, `StatusCode`, `ManageUrl`, `RetryAfterMs`, and `bIsRetryable`.
+Structured Web2App and Web Surface Session errors populate `FNuxieError::bIsWebFunnelError`, `StatusCode`, `ManageUrl`, `RetryAfterMs`, and `bIsRetryable`.
 
 Input values are separate from native scalar results. `FNuxieProperties` supports nested portable JSON. Native app-action payload maps use `FNuxieScalar`, whose tagged Integer field is a full int64.
 
