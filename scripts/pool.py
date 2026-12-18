@@ -63,7 +63,8 @@ def selection(mode, arguments, command=None, selected_platform=None):
             requirements.update({'react-native': ['node'], 'flutter': [],
                 'godot': ['godot@4.7.2'], 'unity': ['unity@6000.6.7f1'], 'ue': ['unreal']}.get(SDK, []))
     if 'unreal' in requirements:
-        version = json.loads((ROOT / 'NATIVE-PINS.json').read_text())['unreal']
+        pins = json.loads((ROOT / 'NATIVE-PINS.json').read_text())
+        version = (pins.get('host') or {}).get('unreal') or pins['unreal']
         requirements.remove('unreal'); requirements.add('unreal@' + version)
     if (mode == 'gradle' or (mode == 'check' and SDK != 'ue' and 'android' in requirements)
             or (SDK == 'android' and mode == 'sdk' and command in ('check', 'lint', 'api-check', 'providers'))):

@@ -196,7 +196,6 @@ if (!FNuxieTransportRouter::NativeAvailable()) {
   Config->SetStringField(TEXT("environment"), Options.Environment == ENuxieEnvironment::Development ? TEXT("development") : TEXT("production"));
   Config->SetStringField(TEXT("logLevel"), StaticEnum<ENuxieLogLevel>()->GetNameStringByValue(static_cast<int64>(Options.LogLevel)).ToLower());
   Config->SetBoolField(TEXT("experiencesEnabled"), Options.bExperiencesEnabled);
-  Config->SetStringField(TEXT("webCheckoutRouting"), Options.WebCheckoutRouting == ENuxieWebCheckoutRouting::PreferWebBreakout ? TEXT("prefer_web_breakout") : TEXT("experience_controlled"));
   Config->SetStringField(TEXT("purchaseHandlingMode"), External ? TEXT("observer") : TEXT("full"));
   Config->SetBoolField(TEXT("externalBilling"), External);
 #if PLATFORM_IOS && !UE_BUILD_SHIPPING
@@ -249,6 +248,10 @@ if (!FNuxieTransportRouter::NativeAvailable()) {
   Self->Send(TEXT("configure"), Args, true, [Self](NuxieWire::FObject Value, FNuxieError Error) {
     FString Session; double Contract = 0;
     if (Error.Code == ENuxieErrorCode::None && (!Value || !Value->TryGetStringField(TEXT("session"), Session) || Session != Self->SessionId || !Value->TryGetNumberField(TEXT("contract"), Contract) || Contract != 1 || !Self->AdoptIdentity(Value))) Error = InvalidResponse();
+    if (Error.Code == ENuxieErrorCode::None && Value) {
+      FString ObservedNativeVersion;
+      if (Value->TryGetStringField(TEXT("nativeVersion"), ObservedNativeVersion)) Self->NativeVersion = ObservedNativeVersion;
+    }
     if (Self->Status.Kind != ENuxieStatusKind::Configuring) Error = NuxieWire::Error(ENuxieErrorCode::SDKShutdown, TEXT("Configuration was interrupted by shutdown."));
     else Self->SetStatus(Error.Code == ENuxieErrorCode::None ? ENuxieStatusKind::Ready : ENuxieStatusKind::Failed, Error);
     auto Waiters = MoveTemp(Self->ConfigureWaiters);
@@ -404,7 +407,7 @@ void FNuxieSession::Shutdown(FNuxieCompletion Completion) {
     // sessionExpired means native setup already relinquished this session.
     if (Error.NativeCode == TEXT("sessionExpired")) Error = FNuxieError();
     if (Error.Code == ENuxieErrorCode::None) {
-      Self->Features = FNuxieFeatureSnapshot(); Self->Identity = FNuxieIdentity();
+      Self->Features = FNuxieFeatureSnapshot(); Self->Identity = FNuxieIdentity(); Self->NativeVersion.Reset();
       FNuxieTransportRouter::DetachCloud(&Self.Get());
       if (NativeOwner == Self) NativeOwner.Reset();
       if (Self->Owner.IsValid()) { Self->Owner->PurchaseController = nullptr; Self->Owner->Session.Reset(); }

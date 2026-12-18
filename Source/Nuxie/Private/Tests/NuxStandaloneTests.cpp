@@ -174,6 +174,11 @@ public:
 
     if (Phase == 2 && bPresented && Handle.IsValid())
     {
+      const FNuxieDiagnostics StandaloneDiag = Nux->Diagnose();
+      Test->TestEqual(TEXT("standalone diagnose wrapper version"), StandaloneDiag.WrapperVersion, FString(TEXT("0.12.0")));
+      Test->TestTrue(TEXT("standalone diagnose bridge compatible"), StandaloneDiag.bNativeAvailable && StandaloneDiag.bBridgeCompatible);
+      Test->TestEqual(TEXT("standalone diagnose reports active session"), StandaloneDiag.ActiveStandaloneSessions, 1);
+
       // Verify outbound startPayloadJson preserved lossless 64-bit integer.
       bool bSawLosslessStart = false;
       for (const auto& Call : Fixture->Calls)
@@ -333,6 +338,79 @@ bool FNuxStandaloneValuesTest::RunTest(const FString&)
     FString(TEXT("{\"t\":\"record\",\"v\":{\"ID\":{\"t\":\"string\",\"v\":\"upper\"},\"id\":{\"t\":\"string\",\"v\":\"lower\"}}}")));
 
   TestTrue(TEXT("case-sensitive extern key inequality"), FNuxExternKey(TEXT("track")) != FNuxExternKey(TEXT("Track")));
+  return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNuxStandaloneWireConformanceTest, "Nuxie.Standalone.WireConformance", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FNuxStandaloneWireConformanceTest::RunTest(const FString&)
+{
+  const TCHAR* ValidVectors[] = {
+    TEXT("{\"t\":\"null\"}"),
+    TEXT("{\"t\":\"bool\",\"v\":true}"),
+    TEXT("{\"t\":\"bool\",\"v\":false}"),
+    TEXT("{\"t\":\"number\",\"v\":0}"),
+    TEXT("{\"t\":\"number\",\"v\":42}"),
+    TEXT("{\"t\":\"number\",\"v\":-17}"),
+    TEXT("{\"t\":\"number\",\"v\":3.14159}"),
+    TEXT("{\"t\":\"number\",\"v\":-0.25}"),
+    TEXT("{\"t\":\"string\",\"v\":\"\"}"),
+    TEXT("{\"t\":\"string\",\"v\":\"Hello Nuxie\"}"),
+    TEXT("{\"t\":\"duration_ms\",\"v\":5000}"),
+    TEXT("{\"t\":\"duration_ms\",\"v\":-250}"),
+    TEXT("{\"t\":\"moment_ms\",\"v\":1735689600000}"),
+    TEXT("{\"t\":\"list\",\"v\":[{\"t\":\"number\",\"v\":1},{\"t\":\"string\",\"v\":\"two\"},{\"t\":\"bool\",\"v\":true},{\"t\":\"null\"}]}"),
+    TEXT("{\"t\":\"record\",\"v\":{\"enabled\":{\"t\":\"bool\",\"v\":true},\"count\":{\"t\":\"number\",\"v\":3},\"label\":{\"t\":\"string\",\"v\":\"pro\"}}}"),
+    TEXT("{\"t\":\"record\",\"v\":{\"user\":{\"t\":\"record\",\"v\":{\"id\":{\"t\":\"string\",\"v\":\"usr_42\"},\"scores\":{\"t\":\"list\",\"v\":[{\"t\":\"number\",\"v\":-10},{\"t\":\"number\",\"v\":99.5}]},\"joinedAt\":{\"t\":\"moment_ms\",\"v\":1735689600000}}},\"retryAfter\":{\"t\":\"duration_ms\",\"v\":1500}}}"),
+  };
+  for (const TCHAR* Raw : ValidVectors)
+  {
+    FNuxValue Parsed;
+    FString Err;
+    TestTrue(FString::Printf(TEXT("conformance valid NuxValue parses: %s"), Raw), FNuxValue::TryParseTaggedJson(Raw, Parsed, Err));
+    FNuxValue RoundTripped;
+    TestTrue(TEXT("conformance valid NuxValue round-trips"), FNuxValue::TryParseTaggedJson(Parsed.ToTaggedJson(), RoundTripped, Err));
+    TestEqual(TEXT("conformance valid NuxValue canonical equality"), RoundTripped.ToTaggedJson(), Parsed.ToTaggedJson());
+  }
+
+  const TCHAR* InvalidVectors[] = {
+    TEXT("{\"v\":1}"),
+    TEXT("{\"t\":\"bytes\",\"v\":\"AAAA\"}"),
+    TEXT("{\"t\":\"number\",\"v\":true}"),
+    TEXT("{\"t\":\"duration_ms\",\"v\":true}"),
+    TEXT("{\"t\":\"moment_ms\",\"v\":false}"),
+    TEXT("{\"t\":\"bool\",\"v\":1}"),
+    TEXT("{\"t\":\"string\",\"v\":42}"),
+    TEXT("{\"t\":\"list\",\"v\":\"not-a-list\"}"),
+    TEXT("{\"t\":\"record\",\"v\":[]}"),
+  };
+  for (const TCHAR* Raw : InvalidVectors)
+  {
+    FNuxValue Invalid;
+    FString Err;
+    TestFalse(FString::Printf(TEXT("conformance invalid NuxValue rejected: %s"), Raw), FNuxValue::TryParseTaggedJson(Raw, Invalid, Err));
+  }
+
+  // Depth > 64 rejection conformance vector
+  FString DeepList = TEXT("{\"t\":\"null\"}");
+  for (int32 Depth = 0; Depth < 65; ++Depth)
+  {
+    DeepList = TEXT("{\"t\":\"list\",\"v\":[") + DeepList + TEXT("]}");
+  }
+  FNuxValue DeepParsed;
+  FString DeepErr;
+  TestFalse(TEXT("conformance depth 65 rejected"), FNuxValue::TryParseTaggedJson(DeepList, DeepParsed, DeepErr));
+
+  // Verify signed policy with RFC 8032 test vector 1 key & antiRollbackTrustDomain
+  FNuxPublicKey Key;
+  Key.Id = TEXT("rfc8032-v1");
+  Key.Key = TEXT("nuxpub1:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=");
+  FNuxTrustPolicy Signed = FNuxTrustPolicy::Signed({Key}, TEXT("com.example.onboarding"));
+  Signed.bHasMinimumVersion = true;
+  Signed.MinimumVersion = 2;
+  Signed.bEnforceMonotonicVersion = true;
+  Signed.AntiRollbackTrustDomain = TEXT("com.example.prod.v1");
+  FNuxSource Remote = FNuxSource::Remote(TEXT("https://cdn.example.com/bundles/intro.nux"), Signed, ENuxCachePolicy::CacheFirstThenRefresh);
+  TestEqual(TEXT("remote source trust domain preserved"), Remote.Trust.AntiRollbackTrustDomain, FString(TEXT("com.example.prod.v1")));
   return true;
 }
 

@@ -111,4 +111,64 @@ final class BridgeMappingTests: XCTestCase {
     guard case .cancelled = result else { return XCTFail("Expected cancelled result") }
     XCTAssertTrue(observedPlacement is NSNull)
   }
+
+  func testWebSurfaceSessionAndClaimDictionariesEncodeAllFields() throws {
+    let claim = WebClaimRedemptionResult(
+      status: "redeemed",
+      outcome: "merged",
+      kind: "web_session_return",
+      personId: "per_1",
+      entitlements: ["pro": true],
+      customerProperties: ["tier": .string("yearly"), "steps": .int(3)],
+      authoredExperienceId: "onboarding",
+      returnRoute: "/done",
+      returnParams: ["plan": "yearly"],
+      returnMode: .replace,
+      persistedState: ["paid": .bool(true), "meta": .object(["count": .int(2)])],
+      sessionId: "wss_123",
+      cancelled: false
+    )
+    let claimDict = webClaimRedemptionDictionary(claim)
+    XCTAssertEqual(claimDict["kind"] as? String, "web_session_return")
+    XCTAssertEqual(claimDict["isWebSessionReturn"] as? Bool, true)
+    XCTAssertEqual(claimDict["authoredExperienceId"] as? String, "onboarding")
+    XCTAssertEqual(claimDict["returnRoute"] as? String, "/done")
+    XCTAssertEqual(claimDict["returnMode"] as? String, "replace")
+    XCTAssertEqual(claimDict["sessionId"] as? String, "wss_123")
+    XCTAssertEqual(claimDict["cancelled"] as? Bool, false)
+    let persisted = claimDict["persistedState"] as? [String: Any]
+    XCTAssertEqual(persisted?["paid"] as? Bool, true)
+
+    let session = WebSession(
+      sessionId: "wss_123",
+      sessionUrl: URL(string: "https://calm.nuxie.app/s/tok")!,
+      expiresAt: Date(timeIntervalSince1970: 1_800_000_000),
+      precreatedStripeSessionId: "cs_test_1"
+    )
+    let sessionDict = webSessionDictionary(session)
+    XCTAssertEqual(sessionDict["sessionId"] as? String, "wss_123")
+    XCTAssertEqual(sessionDict["sessionUrl"] as? String, "https://calm.nuxie.app/s/tok")
+    XCTAssertEqual(sessionDict["expiresAtMs"] as? Int64, 1_800_000_000_000)
+    XCTAssertEqual(sessionDict["precreatedStripeSessionId"] as? String, "cs_test_1")
+
+    let status = WebSessionStatus(
+      sessionId: "wss_123",
+      status: .completed,
+      authoredExperienceId: "onboarding",
+      targetRoute: "checkout",
+      returnRoute: "/done",
+      returnParams: ["plan": "yearly"],
+      returnMode: .go,
+      persistedState: ["paid": .bool(true)],
+      claimToken: "tok_9",
+      completedAt: Date(timeIntervalSince1970: 1_799_999_000),
+      expiresAt: Date(timeIntervalSince1970: 1_800_000_000)
+    )
+    let statusDict = webSessionStatusDictionary(status)
+    XCTAssertEqual(statusDict["status"] as? String, "completed")
+    XCTAssertEqual(statusDict["returnMode"] as? String, "go")
+    XCTAssertEqual(statusDict["claimToken"] as? String, "tok_9")
+    XCTAssertEqual(statusDict["completedAtMs"] as? Int64, 1_799_999_000_000)
+    XCTAssertEqual(statusDict["expiresAtMs"] as? Int64, 1_800_000_000_000)
+  }
 }

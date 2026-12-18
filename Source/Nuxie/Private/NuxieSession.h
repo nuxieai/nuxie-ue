@@ -28,6 +28,7 @@ public:
   FNuxieStatus Status;
   FNuxieFeatureSnapshot Features;
   FNuxieIdentity Identity;
+  FString NativeVersion;
 private:
   TWeakObjectPtr<UNuxieSubsystem> Owner;
   FString SessionId;

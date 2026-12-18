@@ -1,6 +1,10 @@
 #include "NuxieSubsystem.h"
 #include "NuxieSession.h"
 #include "NuxiePurchaseController.h"
+#include "NuxieTransportRouter.h"
+#include "NuxSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "HAL/PlatformProperties.h"
 namespace {
 auto Args() { return MakeShared<FJsonObject>(); }
 FNuxieError Invalid(const FString& Message) { return NuxieWire::Error(ENuxieErrorCode::InvalidArgument, Message); }
@@ -176,72 +180,167 @@ void UNuxieSubsystem::RedeemWebClaim(const FString& Token, FNuxieWebClaimComplet
     Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebClaimRedemptionResult>::Success(Claim) : TNuxieResult<FNuxieWebClaimRedemptionResult>::Failure(Failure));
   });
 }
-static bool SerializeBreakoutRequest(const FNuxieWebBreakoutRequest& Request, NuxieWire::FObject& Out) {
-  if (!Nonempty(Request.ExperienceId) || !Nonempty(Request.ProductId)) return false;
-  auto Obj = Args();
-  Obj->SetStringField(TEXT("experienceId"), Request.ExperienceId);
-  Obj->SetStringField(TEXT("productId"), Request.ProductId);
-  if (Nonempty(Request.VariantId)) Obj->SetStringField(TEXT("variantId"), Request.VariantId);
-  if (Nonempty(Request.Locale)) Obj->SetStringField(TEXT("locale"), Request.Locale);
-  if (Nonempty(Request.CustomerEmail)) Obj->SetStringField(TEXT("customerEmail"), Request.CustomerEmail);
-  if (Request.ScreenState.Num() > 0) {
-    NuxieWire::FObject StateObj;
-    if (!NuxieWire::EncodeScalars(Request.ScreenState, StateObj)) return false;
-    Obj->SetObjectField(TEXT("screenState"), StateObj);
+static bool SerializeWebSessionRequest(const FNuxieWebSessionRequest& Request, NuxieWire::FObject& Out, FString& ErrorMessage) {
+  const bool bHasRoute = Nonempty(Request.TargetRoute);
+  const bool bHasProduct = Nonempty(Request.ProductId);
+  if (!bHasRoute && !bHasProduct) {
+    ErrorMessage = TEXT("Web session request requires either TargetRoute or ProductId.");
+    return false;
   }
+  if (bHasRoute && !Nonempty(Request.AuthoredExperienceId) && !Nonempty(Request.ExperienceId)) {
+    ErrorMessage = TEXT("Web session request with TargetRoute requires AuthoredExperienceId or ExperienceId.");
+    return false;
+  }
+  auto Obj = Args();
+  if (Nonempty(Request.AuthoredExperienceId)) Obj->SetStringField(TEXT("authoredExperienceId"), Request.AuthoredExperienceId.TrimStartAndEnd());
+  if (Nonempty(Request.ExperienceId)) Obj->SetStringField(TEXT("experienceId"), Request.ExperienceId.TrimStartAndEnd());
+  if (Nonempty(Request.ExperienceVersionId)) Obj->SetStringField(TEXT("experienceVersionId"), Request.ExperienceVersionId.TrimStartAndEnd());
+  if (bHasRoute) Obj->SetStringField(TEXT("targetRoute"), Request.TargetRoute.TrimStartAndEnd());
+  if (Request.TargetParams.Num() > 0) {
+    auto ParamsObj = Args();
+    for (const auto& Pair : Request.TargetParams) {
+      if (Pair.Key.IsEmpty()) {
+        ErrorMessage = TEXT("TargetParams keys must not be empty.");
+        return false;
+      }
+      ParamsObj->SetStringField(Pair.Key, Pair.Value);
+    }
+    Obj->SetObjectField(TEXT("targetParams"), ParamsObj);
+  }
+  if (Nonempty(Request.TargetQuery)) Obj->SetStringField(TEXT("targetQuery"), Request.TargetQuery);
+  const FString StateJson = Request.PersistedState.ToJson();
+  if (Request.bHasPersistedState || StateJson != TEXT("{}")) {
+    auto StateObj = NuxieWire::Object(StateJson);
+    if (!StateObj) {
+      ErrorMessage = TEXT("PersistedState must be a valid JSON object.");
+      return false;
+    }
+    Obj->SetObjectField(TEXT("persistedState"), StateObj);
+  }
+  if (bHasProduct) Obj->SetStringField(TEXT("productId"), Request.ProductId.TrimStartAndEnd());
+  if (Nonempty(Request.Locale)) Obj->SetStringField(TEXT("locale"), Request.Locale.TrimStartAndEnd());
+  if (Nonempty(Request.CustomerEmail)) Obj->SetStringField(TEXT("customerEmail"), Request.CustomerEmail.TrimStartAndEnd());
   Out = MoveTemp(Obj);
   return true;
 }
-void UNuxieSubsystem::PrepareWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion) {
+void UNuxieSubsystem::PrepareWebSession(const FNuxieWebSessionRequest& Request, FNuxieWebSessionCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
   NuxieWire::FObject Payload;
+  FString ValidationError;
   FNuxieError Error;
-  if (!SerializeBreakoutRequest(Request, Payload)) Error = Invalid(TEXT("Breakout request requires ExperienceId, ProductId, and finite ScreenState scalars."));
+  if (!SerializeWebSessionRequest(Request, Payload, ValidationError)) Error = Invalid(ValidationError);
   else if (!Session) Error = NotConfigured();
-  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebBreakoutSession>::Failure(Error)); }); return; }
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebSession>::Failure(Error)); }); return; }
   auto Arguments = Args();
   Arguments->SetStringField(TEXT("request"), NuxieWire::Json(Payload));
-  Session->Call(TEXT("prepareWebBreakout"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
-    FNuxieWebBreakoutSession Breakout;
-    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebBreakoutSession(Value, Breakout)) {
-      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web breakout session payload."));
+  Session->Call(TEXT("prepareWebSession"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebSession WebSession;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebSession(Value, WebSession)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web session payload."));
     }
-    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebBreakoutSession>::Success(Breakout) : TNuxieResult<FNuxieWebBreakoutSession>::Failure(Failure));
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebSession>::Success(WebSession) : TNuxieResult<FNuxieWebSession>::Failure(Failure));
   });
 }
-void UNuxieSubsystem::OpenWebBreakout(const FNuxieWebBreakoutSession& BreakoutSession, FNuxieCompletion Completion) {
+void UNuxieSubsystem::OpenWebSession(const FNuxieWebSessionRequest& Request, FNuxieWebSessionCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
-  if (!Nonempty(BreakoutSession.BreakoutId) || !Nonempty(BreakoutSession.EntryUrl) || BreakoutSession.ExpiresAtMs < 0) {
-    Fail(Completion, Invalid(TEXT("Breakout session requires BreakoutId, EntryUrl, and non-negative ExpiresAtMs.")));
+  NuxieWire::FObject Payload;
+  FString ValidationError;
+  FNuxieError Error;
+  if (!SerializeWebSessionRequest(Request, Payload, ValidationError)) Error = Invalid(ValidationError);
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebSession>::Failure(Error)); }); return; }
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("request"), NuxieWire::Json(Payload));
+  Session->Call(TEXT("openWebSession"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebSession WebSession;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebSession(Value, WebSession)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web session payload."));
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebSession>::Success(WebSession) : TNuxieResult<FNuxieWebSession>::Failure(Failure));
+  });
+}
+void UNuxieSubsystem::OpenWebSession(const FNuxieWebSession& WebSession, FNuxieCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  if (!Nonempty(WebSession.SessionId) || !Nonempty(WebSession.SessionUrl) || WebSession.ExpiresAtMs < 0) {
+    Fail(Completion, Invalid(TEXT("Web session requires SessionId, SessionUrl, and non-negative ExpiresAtMs.")));
     return;
   }
   if (!Session) { Fail(Completion, NotConfigured()); return; }
   auto Payload = Args();
-  Payload->SetStringField(TEXT("breakoutId"), BreakoutSession.BreakoutId);
-  Payload->SetStringField(TEXT("entryUrl"), BreakoutSession.EntryUrl);
-  Payload->SetNumberField(TEXT("expiresAtMs"), static_cast<double>(BreakoutSession.ExpiresAtMs));
+  Payload->SetStringField(TEXT("sessionId"), WebSession.SessionId);
+  Payload->SetStringField(TEXT("sessionUrl"), WebSession.SessionUrl);
+  Payload->SetNumberField(TEXT("expiresAtMs"), static_cast<double>(WebSession.ExpiresAtMs));
+  if (WebSession.bHasPrecreatedStripeSessionId && Nonempty(WebSession.PrecreatedStripeSessionId)) {
+    Payload->SetStringField(TEXT("precreatedStripeSessionId"), WebSession.PrecreatedStripeSessionId);
+  }
   auto Arguments = Args();
-  Arguments->SetStringField(TEXT("breakoutSession"), NuxieWire::Json(Payload));
-  Session->Call(TEXT("openWebBreakout"), Arguments, false, VoidReply(MoveTemp(Completion)));
+  Arguments->SetStringField(TEXT("webSession"), NuxieWire::Json(Payload));
+  Session->Call(TEXT("openPreparedWebSession"), Arguments, false, VoidReply(MoveTemp(Completion)));
 }
-void UNuxieSubsystem::StartWebBreakout(const FNuxieWebBreakoutRequest& Request, FNuxieWebBreakoutCompletion Completion) {
+void UNuxieSubsystem::GetWebSessionStatus(const FString& SessionId, FNuxieWebSessionStatusCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
-  NuxieWire::FObject Payload;
   FNuxieError Error;
-  if (!SerializeBreakoutRequest(Request, Payload)) Error = Invalid(TEXT("Breakout request requires ExperienceId, ProductId, and finite ScreenState scalars."));
+  if (!Nonempty(SessionId)) Error = Invalid(TEXT("A nonempty web session ID is required."));
   else if (!Session) Error = NotConfigured();
-  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebBreakoutSession>::Failure(Error)); }); return; }
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebSessionStatus>::Failure(Error)); }); return; }
   auto Arguments = Args();
-  Arguments->SetStringField(TEXT("request"), NuxieWire::Json(Payload));
-  Session->Call(TEXT("startWebBreakout"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
-    FNuxieWebBreakoutSession Breakout;
-    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebBreakoutSession(Value, Breakout)) {
-      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web breakout session payload."));
+  Arguments->SetStringField(TEXT("sessionId"), SessionId.TrimStartAndEnd());
+  Session->Call(TEXT("getWebSessionStatus"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebSessionStatus Status;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebSessionStatus(Value, Status)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web session status payload."));
     }
-    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebBreakoutSession>::Success(Breakout) : TNuxieResult<FNuxieWebBreakoutSession>::Failure(Failure));
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebSessionStatus>::Success(Status) : TNuxieResult<FNuxieWebSessionStatus>::Failure(Failure));
   });
 }
+void UNuxieSubsystem::ReconcilePendingWebSession(FNuxieCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  if (!Session) { Fail(Completion, NotConfigured()); return; }
+  Session->Call(TEXT("reconcilePendingWebSession"), Args(), false, VoidReply(MoveTemp(Completion)));
+}
 FNuxieStatus UNuxieSubsystem::GetStatus() const { return Session ? Session->Status : FNuxieStatus(); }
+FNuxieDiagnostics UNuxieSubsystem::Diagnose() const {
+  FNuxieDiagnostics Report;
+  Report.WrapperVersion = TEXT("0.12.0");
+#if PLATFORM_IOS
+  Report.Platform = TEXT("iOS");
+#elif PLATFORM_ANDROID
+  Report.Platform = TEXT("Android");
+#else
+  Report.Platform = FString(FPlatformProperties::IniPlatformName());
+#endif
+  Report.bNativeAvailable = FNuxieTransportRouter::NativeAvailable();
+  Report.ExpectedBridgeContractVersion = 1;
+  Report.BridgeContractVersion = Report.bNativeAvailable ? FNuxieTransportRouter::BridgeVersion() : 0;
+  Report.bBridgeCompatible = Report.bNativeAvailable && Report.BridgeContractVersion == Report.ExpectedBridgeContractVersion;
+  const FNuxieStatus CurrentStatus = GetStatus();
+  Report.Status = CurrentStatus.Kind;
+  Report.bConfigured = CurrentStatus.Kind == ENuxieStatusKind::Ready;
+  Report.bIdentified = Session.IsValid() && Session->Identity.bIdentified;
+  Report.NativeVersion = Session.IsValid() ? Session->NativeVersion : FString();
+  Report.bExternalPurchaseControllerBound = PurchaseController != nullptr;
+  Report.bHasActiveNativeOwner = FNuxieSession::HasNativeOwner();
+  Report.bHasActiveTransportConsumers = FNuxieTransportRouter::HasActiveConsumers();
+  if (const UGameInstance* GameInstance = GetGameInstance()) {
+    if (const UNuxSubsystem* Standalone = GameInstance->GetSubsystem<UNuxSubsystem>()) {
+      Report.ActiveStandaloneSessions = Standalone->GetActiveSessionCount();
+    }
+  }
+  if (!Report.bNativeAvailable) {
+    Report.Warnings.Add(TEXT("Native Nuxie bridge is unavailable on this platform (expected iOS or Android client)."));
+  } else if (!Report.bBridgeCompatible) {
+    Report.Warnings.Add(FString::Printf(
+      TEXT("Native bridge contract mismatch: expected %d, found %d. Rebuild and stage matching native artifacts."),
+      Report.ExpectedBridgeContractVersion,
+      Report.BridgeContractVersion));
+  }
+  if (CurrentStatus.Kind == ENuxieStatusKind::Failed && !CurrentStatus.Error.Message.IsEmpty()) {
+    Report.Warnings.Add(FString::Printf(TEXT("Last lifecycle error: %s"), *CurrentStatus.Error.Message));
+  } else if (CurrentStatus.Kind == ENuxieStatusKind::Unconfigured && Report.bNativeAvailable) {
+    Report.Warnings.Add(TEXT("Cloud UNuxieSubsystem is not configured yet (standalone UNuxSubsystem does not require Configure)."));
+  }
+  return Report;
+}
 FNuxieFeatureSnapshot UNuxieSubsystem::GetFeatureSnapshot() const { return Session ? Session->Features : FNuxieFeatureSnapshot(); }
 FNuxieFeatureState UNuxieSubsystem::GetFeatureState(const FString& FeatureId) const {
   return GetFeatureSnapshot().Select(FeatureId);

@@ -22,6 +22,8 @@ public:
 
   void Preload(const FNuxSource& Source, FNuxieCompletion Completion);
   void Present(const FNuxSource& Source, const FNuxConfiguration& Configuration, FNuxPresentCompletion Completion);
+  UFUNCTION(BlueprintPure, Category="Nux") FNuxieDiagnostics Diagnose() const;
+  int32 GetActiveSessionCount() const { return ActiveHandles.Num(); }
 
   /** Fallback Blueprint event fired when a standalone extern call has no per-session handler. */
   UPROPERTY(BlueprintAssignable, Category="Nux") FNuxExternCallEvent OnExternCall;

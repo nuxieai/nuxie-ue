@@ -13,8 +13,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieNavigateSuccess, bool, bHandle
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNuxieWebClaimCheckOutcome, bool, bCanHandle, const FNuxieError&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNuxieOptionalWebClaimOutcome, const FNuxieOptionalWebClaimRedemption&, Result, const FNuxieError&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNuxieWebClaimOutcome, const FNuxieWebClaimRedemptionResult&, Result, const FNuxieError&, Error);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNuxieWebBreakoutOutcome, const FNuxieWebBreakoutSession&, Session, const FNuxieError&, Error);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebBreakoutOpenOutcome, const FNuxieError&, Error);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNuxieWebSessionOutcome, const FNuxieWebSession&, Session, const FNuxieError&, Error);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebSessionActionOutcome, const FNuxieError&, Error);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNuxieWebSessionStatusOutcome, const FNuxieWebSessionStatus&, Status, const FNuxieError&, Error);
 
 UCLASS()
 class NUXIE_API UNuxieConfigureAsyncAction : public UBlueprintAsyncActionBase {
@@ -243,46 +244,75 @@ private:
 };
 
 UCLASS()
-class NUXIE_API UNuxiePrepareWebBreakoutAsyncAction : public UBlueprintAsyncActionBase {
+class NUXIE_API UNuxiePrepareWebSessionAsyncAction : public UBlueprintAsyncActionBase {
   GENERATED_BODY()
 public:
-  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutOutcome Success;
-  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutOutcome Failure;
-  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="PrepareWebBreakout (Nuxie)"))
-  static UNuxiePrepareWebBreakoutAsyncAction* PrepareWebBreakout(UObject* WorldContextObject, const FNuxieWebBreakoutRequest& Request);
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionOutcome Success;
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionOutcome Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="PrepareWebSession (Nuxie)"))
+  static UNuxiePrepareWebSessionAsyncAction* PrepareWebSession(UObject* WorldContextObject, const FNuxieWebSessionRequest& Request);
   void Activate() override;
 private:
   UPROPERTY() TObjectPtr<UObject> Context;
   bool bActivated = false;
-  UPROPERTY() FNuxieWebBreakoutRequest Request;
+  UPROPERTY() FNuxieWebSessionRequest Request;
 };
 
 UCLASS()
-class NUXIE_API UNuxieOpenWebBreakoutAsyncAction : public UBlueprintAsyncActionBase {
+class NUXIE_API UNuxieOpenWebSessionAsyncAction : public UBlueprintAsyncActionBase {
   GENERATED_BODY()
 public:
-  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutOpenOutcome Success;
-  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutOpenOutcome Failure;
-  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="OpenWebBreakout (Nuxie)"))
-  static UNuxieOpenWebBreakoutAsyncAction* OpenWebBreakout(UObject* WorldContextObject, const FNuxieWebBreakoutSession& BreakoutSession);
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionOutcome Success;
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionOutcome Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="OpenWebSession (Nuxie)"))
+  static UNuxieOpenWebSessionAsyncAction* OpenWebSession(UObject* WorldContextObject, const FNuxieWebSessionRequest& Request);
   void Activate() override;
 private:
   UPROPERTY() TObjectPtr<UObject> Context;
   bool bActivated = false;
-  UPROPERTY() FNuxieWebBreakoutSession BreakoutSession;
+  UPROPERTY() FNuxieWebSessionRequest Request;
 };
 
 UCLASS()
-class NUXIE_API UNuxieStartWebBreakoutAsyncAction : public UBlueprintAsyncActionBase {
+class NUXIE_API UNuxieOpenPreparedWebSessionAsyncAction : public UBlueprintAsyncActionBase {
   GENERATED_BODY()
 public:
-  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutOutcome Success;
-  UPROPERTY(BlueprintAssignable) FNuxieWebBreakoutOutcome Failure;
-  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="StartWebBreakout (Nuxie)"))
-  static UNuxieStartWebBreakoutAsyncAction* StartWebBreakout(UObject* WorldContextObject, const FNuxieWebBreakoutRequest& Request);
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionActionOutcome Success;
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionActionOutcome Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="OpenPreparedWebSession (Nuxie)"))
+  static UNuxieOpenPreparedWebSessionAsyncAction* OpenPreparedWebSession(UObject* WorldContextObject, const FNuxieWebSession& WebSession);
   void Activate() override;
 private:
   UPROPERTY() TObjectPtr<UObject> Context;
   bool bActivated = false;
-  UPROPERTY() FNuxieWebBreakoutRequest Request;
+  UPROPERTY() FNuxieWebSession WebSession;
+};
+
+UCLASS()
+class NUXIE_API UNuxieGetWebSessionStatusAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionStatusOutcome Success;
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionStatusOutcome Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="GetWebSessionStatus (Nuxie)"))
+  static UNuxieGetWebSessionStatusAsyncAction* GetWebSessionStatus(UObject* WorldContextObject, const FString& SessionId);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FString SessionId;
+};
+
+UCLASS()
+class NUXIE_API UNuxieReconcilePendingWebSessionAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionActionOutcome Success;
+  UPROPERTY(BlueprintAssignable) FNuxieWebSessionActionOutcome Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="ReconcilePendingWebSession (Nuxie)"))
+  static UNuxieReconcilePendingWebSessionAsyncAction* ReconcilePendingWebSession(UObject* WorldContextObject);
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
 };
