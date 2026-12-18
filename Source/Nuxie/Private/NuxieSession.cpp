@@ -451,6 +451,13 @@ void FNuxieSession::Event(const NuxieWire::FObject& Envelope) {
     FNuxieWebClaimRedemptionResult Claim;
     if (!NuxieWire::WebClaimRedemption(Payload, Claim)) { Owner->OnError.Broadcast(InvalidResponse()); return; }
     Owner->OnWebClaimRedeemed.Broadcast(Claim);
+  } else if (Name == TEXT("webClaimFailed")) {
+    FString Code, Message;
+    if (!Payload->TryGetStringField(TEXT("code"), Code) || !Payload->TryGetStringField(TEXT("message"), Message)) {
+      Owner->OnError.Broadcast(InvalidResponse());
+      return;
+    }
+    Owner->OnWebClaimFailed.Broadcast(NuxieWire::NativeError(Payload));
   } else if ((Name == TEXT("purchase") || Name == TEXT("restore")) && Owner->PurchaseController && !bChangingIdentity) {
     FString Id; double Deadline;
     if (!Payload->TryGetStringField(TEXT("requestId"), Id) || Id.IsEmpty() || !Payload->TryGetNumberField(TEXT("deadlineMs"), Deadline) || !FMath::IsFinite(Deadline)) return;

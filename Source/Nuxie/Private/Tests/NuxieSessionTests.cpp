@@ -2,6 +2,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "NuxieSession.h"
 #include "NuxieObserveFeature.h"
+#include "Tests/NuxieWebClaimProbe.h"
 #include "Engine/GameInstance.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -261,6 +262,14 @@ struct FWebFunnelNativeFixture {
     E->SetObjectField(TEXT("payload"), SampleClaim());
     Messages.Add(NuxieWire::Json(E));
   }
+  void EmitWebClaimFailedEvent() {
+    auto E = Obj();
+    E->SetStringField(TEXT("session"), Session);
+    E->SetStringField(TEXT("identityGeneration"), TEXT("1"));
+    E->SetStringField(TEXT("name"), TEXT("webClaimFailed"));
+    E->SetObjectField(TEXT("payload"), NuxieWire::Object(TEXT("{\"code\":\"claim_expired\",\"message\":\"Claim expired\",\"isWebFunnelError\":true,\"statusCode\":410,\"manageUrl\":\"https://calm.nuxie.app/manage\",\"isRetryable\":false}")));
+    Messages.Add(NuxieWire::Json(E));
+  }
   void Accept(const FString& Json) {
     auto V = NuxieWire::Object(Json);
     const FString Id = V->GetStringField(TEXT("requestId"));
@@ -286,7 +295,7 @@ struct FWebFunnelNativeFixture {
       auto R = Obj();
       R->SetObjectField(TEXT("result"), SampleClaim());
       Reply(Id, R);
-    } else if (Method == TEXT("redeemWebClaim")) {
+    } else if (Method == TEXT("redeemWebClaimUrl") || Method == TEXT("redeemWebClaimToken")) {
       Reply(Id, SampleClaim());
     } else if (Method == TEXT("prepareWebSession") || Method == TEXT("openWebSession")) {
       Reply(Id, SampleSession());
@@ -317,10 +326,11 @@ class FWebFunnelFlowCommand : public IAutomationLatentCommand {
   TSharedRef<FWebFunnelNativeFixture> Fixture = MakeShared<FWebFunnelNativeFixture>();
   TStrongObjectPtr<UGameInstance> Instance{NewObject<UGameInstance>()};
   TStrongObjectPtr<UNuxieSubsystem> Client{NewObject<UNuxieSubsystem>(Instance.Get())};
+  TStrongObjectPtr<UNuxieWebClaimProbe> Probe{NewObject<UNuxieWebClaimProbe>()};
   int32 Phase = 0;
   bool bPreConfigChecked = false, bConfigured = false, bDeepLinkDone = false, bIntentDone = false;
-  bool bRedeemed = false, bPrepared = false, bOpenedPrepared = false, bOpenedDirect = false;
-  bool bStatusDone = false, bReconciled = false, bValidationRejected = false, bShutdown = false;
+  bool bRedeemedUrl = false, bRedeemedToken = false, bPrepared = false, bOpenedPrepared = false, bOpenedDirect = false;
+  bool bStatusDone = false, bStatusMismatchRejected = false, bReconciled = false, bValidationRejected = false, bShutdown = false;
   FNuxieWebSession PreparedSession;
   double StartedAt = FPlatformTime::Seconds();
 public:
@@ -335,6 +345,8 @@ public:
     }
     if (Phase == 0) {
       FNuxieSession::SetTestTransport([State = Fixture]() { return MakeUnique<FWebFunnelFixtureTransport>(State); });
+      Client->OnWebClaimRedeemed.AddDynamic(Probe.Get(), &UNuxieWebClaimProbe::HandleRedeemed);
+      Client->OnWebClaimFailed.AddDynamic(Probe.Get(), &UNuxieWebClaimProbe::HandleFailed);
       Client->CanHandleWebClaimUrl(TEXT("https://calm.nuxie.app/r/abc123"), TEXT(""), FNuxieWebClaimCheckCompletion::CreateLambda([this](const TNuxieResult<bool>& R) {
         Test->TestTrue(TEXT("canHandleWebClaimUrl works before configure"), R.IsSuccess() && R.GetValue());
         bPreConfigChecked = true;
@@ -359,12 +371,16 @@ public:
         Test->TestTrue(TEXT("handleIntent decodes claim"), R.IsSuccess() && R.GetValue().bHasClaim && R.GetValue().Claim.SessionId == TEXT("wss_77"));
         bIntentDone = true;
       }));
-      Client->RedeemWebClaim(TEXT("tok_direct"), FNuxieWebClaimCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebClaimRedemptionResult>& R) {
-        Test->TestTrue(TEXT("redeemWebClaim succeeds"), R.IsSuccess() && R.GetValue().Outcome == TEXT("merged") && R.GetValue().ReturnRoute == TEXT("/welcome"));
-        bRedeemed = true;
+      Client->RedeemWebClaimUrl(TEXT("https://calm.nuxie.app/r/abc123"), TEXT(""), FNuxieWebClaimCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebClaimRedemptionResult>& R) {
+        Test->TestTrue(TEXT("redeemWebClaimUrl succeeds"), R.IsSuccess() && R.GetValue().Outcome == TEXT("merged") && R.GetValue().ReturnRoute == TEXT("/welcome"));
+        bRedeemedUrl = true;
+      }));
+      Client->RedeemWebClaimToken(TEXT("tok_direct"), FNuxieWebClaimCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebClaimRedemptionResult>& R) {
+        Test->TestTrue(TEXT("redeemWebClaimToken succeeds"), R.IsSuccess() && R.GetValue().Outcome == TEXT("merged") && R.GetValue().ReturnRoute == TEXT("/welcome"));
+        bRedeemedToken = true;
       }));
       Phase = 3;
-    } else if (Phase == 3 && bDeepLinkDone && bIntentDone && bRedeemed) {
+    } else if (Phase == 3 && bDeepLinkDone && bIntentDone && bRedeemedUrl && bRedeemedToken) {
       FNuxieWebSessionRequest InvalidReq;
       InvalidReq.TargetRoute = TEXT("checkout");
       Client->PrepareWebSession(InvalidReq, FNuxieWebSessionCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebSession>& R) {
@@ -398,12 +414,22 @@ public:
         Test->TestTrue(TEXT("getWebSessionStatus succeeds"), R.IsSuccess() && R.GetValue().Status == ENuxieWebSessionLifecycleStatus::Completed && R.GetValue().ClaimToken == TEXT("tok_77"));
         bStatusDone = true;
       }));
+      Client->GetWebSessionStatus(TEXT("WSS_77"), FNuxieWebSessionStatusCompletion::CreateLambda([this](const TNuxieResult<FNuxieWebSessionStatus>& R) {
+        Test->TestTrue(TEXT("getWebSessionStatus rejects case-mismatched sessionId"), !R.IsSuccess() && R.GetError().Code == ENuxieErrorCode::InvalidResponse);
+        bStatusMismatchRejected = true;
+      }));
       Client->ReconcilePendingWebSession(FNuxieCompletion::CreateLambda([this](const FNuxieResult& R) {
         Test->TestTrue(TEXT("reconcilePendingWebSession succeeds"), R.IsSuccess());
         bReconciled = true;
       }));
+      Fixture->EmitWebClaimEvent();
+      Fixture->EmitWebClaimFailedEvent();
       Phase = 5;
-    } else if (Phase == 5 && bOpenedPrepared && bOpenedDirect && bStatusDone && bReconciled) {
+    } else if (Phase == 5 && bOpenedPrepared && bOpenedDirect && bStatusDone && bStatusMismatchRejected && bReconciled && Probe->RedeemedCount == 1 && Probe->FailedCount == 1) {
+      Test->TestEqual(TEXT("webClaimRedeemed delegate invoked once"), Probe->RedeemedCount, 1);
+      Test->TestTrue(TEXT("webClaimRedeemed payload delivered"), Probe->LastClaim.bIsWebSessionReturn && Probe->LastClaim.SessionId == TEXT("wss_77") && Probe->LastClaim.ReturnRoute == TEXT("/welcome"));
+      Test->TestEqual(TEXT("webClaimFailed delegate invoked once"), Probe->FailedCount, 1);
+      Test->TestTrue(TEXT("webClaimFailed payload delivered"), Probe->LastError.bIsWebFunnelError && Probe->LastError.NativeCode == TEXT("claim_expired") && Probe->LastError.bHasStatusCode && Probe->LastError.StatusCode == 410);
       Client->Shutdown(FNuxieCompletion::CreateLambda([this](const FNuxieResult& R) {
         Test->TestTrue(TEXT("shutdown succeeds"), R.IsSuccess());
         bShutdown = true;

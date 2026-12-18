@@ -164,7 +164,26 @@ void UNuxieSubsystem::HandleIntent(const FString& ClaimQueryParameter, FNuxieOpt
     Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieOptionalWebClaimRedemption>::Success(Out) : TNuxieResult<FNuxieOptionalWebClaimRedemption>::Failure(Failure));
   });
 }
-void UNuxieSubsystem::RedeemWebClaim(const FString& Token, FNuxieWebClaimCompletion Completion) {
+void UNuxieSubsystem::RedeemWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCompletion Completion) {
+  Completion = GuardCompletion(MoveTemp(Completion));
+  FNuxieError Error;
+  if (!Nonempty(Url)) Error = Invalid(TEXT("A nonempty web claim URL is required."));
+  else if (!Session) Error = NotConfigured();
+  if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebClaimRedemptionResult>::Failure(Error)); }); return; }
+  auto Opts = Args();
+  if (Nonempty(ClaimQueryParameter)) Opts->SetStringField(TEXT("claimQueryParameter"), ClaimQueryParameter.TrimStartAndEnd());
+  auto Arguments = Args();
+  Arguments->SetStringField(TEXT("url"), Url);
+  Arguments->SetStringField(TEXT("options"), NuxieWire::Json(Opts));
+  Session->Call(TEXT("redeemWebClaimUrl"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+    FNuxieWebClaimRedemptionResult Claim;
+    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebClaimRedemption(Value, Claim)) {
+      Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web claim redemption payload."));
+    }
+    Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebClaimRedemptionResult>::Success(Claim) : TNuxieResult<FNuxieWebClaimRedemptionResult>::Failure(Failure));
+  });
+}
+void UNuxieSubsystem::RedeemWebClaimToken(const FString& Token, FNuxieWebClaimCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
   FNuxieError Error;
   if (!Nonempty(Token)) Error = Invalid(TEXT("A nonempty claim token is required."));
@@ -172,7 +191,7 @@ void UNuxieSubsystem::RedeemWebClaim(const FString& Token, FNuxieWebClaimComplet
   if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebClaimRedemptionResult>::Failure(Error)); }); return; }
   auto Arguments = Args();
   Arguments->SetStringField(TEXT("token"), Token);
-  Session->Call(TEXT("redeemWebClaim"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+  Session->Call(TEXT("redeemWebClaimToken"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
     FNuxieWebClaimRedemptionResult Claim;
     if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebClaimRedemption(Value, Claim)) {
       Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web claim redemption payload."));
@@ -261,8 +280,8 @@ void UNuxieSubsystem::OpenWebSession(const FNuxieWebSessionRequest& Request, FNu
 }
 void UNuxieSubsystem::OpenWebSession(const FNuxieWebSession& WebSession, FNuxieCompletion Completion) {
   Completion = GuardCompletion(MoveTemp(Completion));
-  if (!Nonempty(WebSession.SessionId) || !Nonempty(WebSession.SessionUrl) || WebSession.ExpiresAtMs < 0) {
-    Fail(Completion, Invalid(TEXT("Web session requires SessionId, SessionUrl, and non-negative ExpiresAtMs.")));
+  if (!Nonempty(WebSession.SessionId) || !Nonempty(WebSession.SessionUrl) || WebSession.ExpiresAtMs < 0 || WebSession.ExpiresAtMs > 9007199254740991LL) {
+    Fail(Completion, Invalid(TEXT("Web session requires SessionId, SessionUrl, and a valid non-negative ExpiresAtMs.")));
     return;
   }
   if (!Session) { Fail(Completion, NotConfigured()); return; }
@@ -283,11 +302,12 @@ void UNuxieSubsystem::GetWebSessionStatus(const FString& SessionId, FNuxieWebSes
   if (!Nonempty(SessionId)) Error = Invalid(TEXT("A nonempty web session ID is required."));
   else if (!Session) Error = NotConfigured();
   if (Error.Code != ENuxieErrorCode::None) { FNuxieSession::Defer([Completion, Error]() { Completion.ExecuteIfBound(TNuxieResult<FNuxieWebSessionStatus>::Failure(Error)); }); return; }
+  const FString NormalizedId = SessionId.TrimStartAndEnd();
   auto Arguments = Args();
-  Arguments->SetStringField(TEXT("sessionId"), SessionId.TrimStartAndEnd());
-  Session->Call(TEXT("getWebSessionStatus"), Arguments, false, [Completion](NuxieWire::FObject Value, FNuxieError Failure) {
+  Arguments->SetStringField(TEXT("sessionId"), NormalizedId);
+  Session->Call(TEXT("getWebSessionStatus"), Arguments, false, [Completion, NormalizedId](NuxieWire::FObject Value, FNuxieError Failure) {
     FNuxieWebSessionStatus Status;
-    if (Failure.Code == ENuxieErrorCode::None && !NuxieWire::WebSessionStatus(Value, Status)) {
+    if (Failure.Code == ENuxieErrorCode::None && (!NuxieWire::WebSessionStatus(Value, Status) || !Status.SessionId.Equals(NormalizedId, ESearchCase::CaseSensitive))) {
       Failure = NuxieWire::Error(ENuxieErrorCode::InvalidResponse, TEXT("Invalid web session status payload."));
     }
     Completion.ExecuteIfBound(Failure.Code == ENuxieErrorCode::None ? TNuxieResult<FNuxieWebSessionStatus>::Success(Status) : TNuxieResult<FNuxieWebSessionStatus>::Failure(Failure));

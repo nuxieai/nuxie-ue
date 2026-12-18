@@ -229,13 +229,29 @@ private:
 };
 
 UCLASS()
-class NUXIE_API UNuxieRedeemWebClaimAsyncAction : public UBlueprintAsyncActionBase {
+class NUXIE_API UNuxieRedeemWebClaimUrlAsyncAction : public UBlueprintAsyncActionBase {
   GENERATED_BODY()
 public:
   UPROPERTY(BlueprintAssignable) FNuxieWebClaimOutcome Success;
   UPROPERTY(BlueprintAssignable) FNuxieWebClaimOutcome Failure;
-  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="RedeemWebClaim (Nuxie)"))
-  static UNuxieRedeemWebClaimAsyncAction* RedeemWebClaim(UObject* WorldContextObject, const FString& Token);
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="RedeemWebClaimUrl (Nuxie)"))
+  static UNuxieRedeemWebClaimUrlAsyncAction* RedeemWebClaimUrl(UObject* WorldContextObject, const FString& Url, const FString& ClaimQueryParameter = TEXT(""));
+  void Activate() override;
+private:
+  UPROPERTY() TObjectPtr<UObject> Context;
+  bool bActivated = false;
+  UPROPERTY() FString Url;
+  UPROPERTY() FString ClaimQueryParameter;
+};
+
+UCLASS()
+class NUXIE_API UNuxieRedeemWebClaimTokenAsyncAction : public UBlueprintAsyncActionBase {
+  GENERATED_BODY()
+public:
+  UPROPERTY(BlueprintAssignable) FNuxieWebClaimOutcome Success;
+  UPROPERTY(BlueprintAssignable) FNuxieWebClaimOutcome Failure;
+  UFUNCTION(BlueprintCallable, Category="Nuxie|WebFunnel", meta=(BlueprintInternalUseOnly="true", WorldContext="WorldContextObject", DisplayName="RedeemWebClaimToken (Nuxie)"))
+  static UNuxieRedeemWebClaimTokenAsyncAction* RedeemWebClaimToken(UObject* WorldContextObject, const FString& Token);
   void Activate() override;
 private:
   UPROPERTY() TObjectPtr<UObject> Context;

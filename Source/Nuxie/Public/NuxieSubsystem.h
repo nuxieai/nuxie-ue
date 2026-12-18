@@ -11,6 +11,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieIdentityEvent, const FNuxieIde
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieFeaturesEvent, const FNuxieFeatureSnapshot&, Snapshot);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieAppActionEvent, const FNuxieAppAction&, Action);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebClaimRedeemedEvent, const FNuxieWebClaimRedemptionResult&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieWebClaimFailedEvent, const FNuxieError&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FNuxieErrorEvent, const FNuxieError&, Error);
 
 /** One mobile client per game instance; no Actor or GameInstance subclass required. */
@@ -35,7 +36,8 @@ public:
   void CanHandleWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCheckCompletion Completion);
   void HandleDeepLink(const FString& Url, const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion);
   void HandleIntent(const FString& ClaimQueryParameter, FNuxieOptionalWebClaimCompletion Completion);
-  void RedeemWebClaim(const FString& Token, FNuxieWebClaimCompletion Completion);
+  void RedeemWebClaimUrl(const FString& Url, const FString& ClaimQueryParameter, FNuxieWebClaimCompletion Completion);
+  void RedeemWebClaimToken(const FString& Token, FNuxieWebClaimCompletion Completion);
   void PrepareWebSession(const FNuxieWebSessionRequest& Request, FNuxieWebSessionCompletion Completion);
   void OpenWebSession(const FNuxieWebSessionRequest& Request, FNuxieWebSessionCompletion Completion);
   void OpenWebSession(const FNuxieWebSession& WebSession, FNuxieCompletion Completion);
@@ -50,6 +52,7 @@ public:
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieFeaturesEvent OnFeaturesChanged;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieAppActionEvent OnAppAction;
   UPROPERTY(BlueprintAssignable, Category="Nuxie|WebFunnel") FNuxieWebClaimRedeemedEvent OnWebClaimRedeemed;
+  UPROPERTY(BlueprintAssignable, Category="Nuxie|WebFunnel") FNuxieWebClaimFailedEvent OnWebClaimFailed;
   UPROPERTY(BlueprintAssignable, Category="Nuxie") FNuxieErrorEvent OnError;
 private:
   friend class FNuxieSession;

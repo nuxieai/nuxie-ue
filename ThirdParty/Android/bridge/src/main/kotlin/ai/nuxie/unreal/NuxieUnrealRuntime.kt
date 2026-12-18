@@ -59,15 +59,15 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   private class Promise(private val id: String, private val callback: Callback) {
     fun resolve(value: Any?) { callback.onMessage(JSONObject(mapOf("requestId" to id, "result" to (value ?: JSONObject.NULL))).toString()) }
     fun reject(code: String, message: String?, error: Exception) {
-      val payload = mutableMapOf<String, Any?>("code" to code, "message" to (message ?: "Native operation failed"))
-      if (error is WebFunnelException) {
-        payload["isWebFunnelError"] = true
-        payload["isRetryable"] = error.isRetryable
-        error.statusCode?.let { payload["statusCode"] = it }
-        error.manageUrl?.let { payload["manageUrl"] = it }
-        error.retryAfterMillis?.let { payload["retryAfterMs"] = it }
+      val payload = if (error is WebFunnelException) {
+        error.toWire().toMutableMap().apply {
+          this["code"] = code
+          if (message != null) this["message"] = message
+        }
+      } else {
+        mutableMapOf<String, Any?>("code" to code, "message" to (message ?: "Native operation failed"))
       }
-      callback.onMessage(JSONObject(mapOf("requestId" to id, "error" to payload)).toString())
+      callback.onMessage(toJsonObject(mapOf("requestId" to id, "error" to payload)).toString())
     }
   }
   fun dispatch(json: String) {
@@ -99,7 +99,8 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
         "canHandleWebClaimUrl" -> canHandleWebClaimUrl(a.getString("url"), a.getString("options"), promise)
         "handleDeepLink" -> handleDeepLink(s, a.getString("url"), a.getString("options"), promise)
         "handleIntent" -> handleIntent(s, a.getString("options"), promise)
-        "redeemWebClaim" -> redeemWebClaim(s, a.getString("token"), promise)
+        "redeemWebClaimUrl" -> redeemWebClaimUrl(s, a.getString("url"), a.getString("options"), promise)
+        "redeemWebClaimToken" -> redeemWebClaimToken(s, a.getString("token"), promise)
         "prepareWebSession" -> prepareWebSession(s, a.getString("request"), promise)
         "openWebSession" -> openWebSession(s, a.getString("request"), promise)
         "openPreparedWebSession" -> openPreparedWebSession(s, a.getString("webSession"), promise)
@@ -214,19 +215,42 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     val param = JSONObject(options).nullableString("claimQueryParameter")
     JSONObject(mapOf("canHandle" to Nuxie.canHandleWebClaimUrl(url, param))).toString()
   }
+  private suspend fun <T> withWebClaimFailureReporting(attached: String, block: suspend () -> T): T {
+    val expectedGeneration = Nuxie.features.snapshot.value.identityGeneration
+    return try {
+      block()
+    } catch (error: WebFunnelException) {
+      if (attached == session &&
+          owner.get() === this@NuxieUnrealRuntime &&
+          Nuxie.features.snapshot.value.identityGeneration == expectedGeneration) {
+        send("webClaimFailed", error.toWire())
+      }
+      throw error
+    }
+  }
   private fun handleDeepLink(session: String, url: String, options: String, promise: Promise) = run(promise, session) {
     val param = JSONObject(options).nullableString("claimQueryParameter")
-    val result = Nuxie.handleDeepLink(url, param)
+    val result = withWebClaimFailureReporting(session) { Nuxie.handleDeepLink(url, param) }
     toJsonObject(mapOf("result" to result?.toWire())).toString()
   }
   private fun handleIntent(session: String, options: String, promise: Promise) = run(promise, session) {
     val activity = requireLiveActivity()
     val param = JSONObject(options).nullableString("claimQueryParameter")
-    val result = Nuxie.handleIntent(activity.intent, param)
+    val result = withWebClaimFailureReporting(session) { Nuxie.handleIntent(activity.intent, param) }
     toJsonObject(mapOf("result" to result?.toWire())).toString()
   }
-  private fun redeemWebClaim(session: String, token: String, promise: Promise) = run(promise, session) {
-    toJsonObject(Nuxie.redeemWebClaim(token).toWire()).toString()
+  private fun redeemWebClaimUrl(session: String, url: String, options: String, promise: Promise) = run(promise, session) {
+    val param = JSONObject(options).nullableString("claimQueryParameter")
+    val result = withWebClaimFailureReporting(session) { Nuxie.handleDeepLink(url, param) }
+      ?: throw WebFunnelException(
+        code = "invalid_url",
+        message = "URL does not carry a valid web claim token.",
+        isRetryable = false,
+      )
+    toJsonObject(result.toWire()).toString()
+  }
+  private fun redeemWebClaimToken(session: String, token: String, promise: Promise) = run(promise, session) {
+    toJsonObject(withWebClaimFailureReporting(session) { Nuxie.redeemWebClaim(token) }.toWire()).toString()
   }
   private fun prepareWebSession(session: String, request: String, promise: Promise) = run(promise, session) {
     val prepared = Nuxie.prepareWebSession(parseWebSessionRequest(JSONObject(request)))
@@ -236,12 +260,24 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   private fun openWebSession(session: String, request: String, promise: Promise) = run(promise, session) {
     val activity = requireLiveActivity()
     val opened = Nuxie.openWebSession(activity, parseWebSessionRequest(JSONObject(request)))
-    cacheWebSession(opened)
+    evictWebSession(opened.sessionId)
     toJsonObject(opened.toWire()).toString()
   }
   private fun openPreparedWebSession(session: String, webSession: String, promise: Promise) = run(promise, session) {
     val activity = requireLiveActivity()
-    Nuxie.openWebSession(activity, resolveWebSession(JSONObject(webSession)))
+    val startGeneration = Nuxie.features.snapshot.value.identityGeneration
+    val resolved = takeWebSession(JSONObject(webSession))
+    try {
+      Nuxie.openWebSession(activity, resolved)
+    } catch (error: WebFunnelException) {
+      if (error.isRetryable &&
+          session == this.session &&
+          owner.get() === this@NuxieUnrealRuntime &&
+          Nuxie.features.snapshot.value.identityGeneration == startGeneration) {
+        cacheWebSession(resolved)
+      }
+      throw error
+    }
     null
   }
   private fun getWebSessionStatus(session: String, sessionId: String, promise: Promise) = run(promise, session) {
@@ -259,7 +295,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
     }
     return activity
   }
-  private fun cacheWebSession(session: WebSession) {
+  internal fun cacheWebSession(session: WebSession) {
     cachedWebSessions.remove(session.sessionId)
     cachedWebSessions[session.sessionId] = session
     while (cachedWebSessions.size > 64) {
@@ -267,18 +303,26 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
       cachedWebSessions.remove(oldest)
     }
   }
-  private fun resolveWebSession(input: JSONObject): WebSession {
-    val sessionId = input.nullableString("sessionId") ?: throw BridgeFailure("invalidArgument", "Missing sessionId")
-    val sessionUrl = input.nullableString("sessionUrl") ?: throw BridgeFailure("invalidArgument", "Missing sessionUrl")
+  internal fun evictWebSession(sessionId: String) {
+    cachedWebSessions.remove(sessionId)
+  }
+  internal fun takeWebSession(input: JSONObject): WebSession {
+    val sessionId = input.nullableString("sessionId")?.trim()?.takeIf { it.isNotEmpty() }
+      ?: throw BridgeFailure("invalidArgument", "Missing sessionId")
+    val sessionUrl = input.nullableString("sessionUrl")?.trim()?.takeIf { it.isNotEmpty() }
+      ?: throw BridgeFailure("invalidArgument", "Missing sessionUrl")
     if (!input.has("expiresAtMs") || input.isNull("expiresAtMs")) throw BridgeFailure("invalidArgument", "Missing expiresAtMs")
-    val expiresAtMs = input.getLong("expiresAtMs")
-    val precreatedStripeSessionId = input.nullableString("precreatedStripeSessionId")
+    val rawExpires = input.get("expiresAtMs")
+    if (rawExpires !is Number) throw BridgeFailure("invalidArgument", "Expected integer expiresAtMs")
+    val expiresAtMs = rawExpires.toLong()
+    val precreatedStripeSessionId = input.nullableString("precreatedStripeSessionId")?.trim()?.takeIf { it.isNotEmpty() }
     val cached = cachedWebSessions[sessionId]
     if (cached != null &&
       cached.sessionUrl == sessionUrl &&
       cached.expiresAtMillis == expiresAtMs &&
       cached.precreatedStripeSessionId == precreatedStripeSessionId
     ) {
+      evictWebSession(sessionId)
       return cached
     }
     throw WebFunnelException(
@@ -309,7 +353,7 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   private fun completePurchase(session: String, requestId: String, result: String, promise: Promise) = run(promise, session) { purchases.completePurchase(requestId, JSONObject(result).toMap()); null }
   private fun completeRestore(session: String, requestId: String, result: String, promise: Promise) = run(promise, session) { purchases.completeRestore(requestId, JSONObject(result).toMap()); null }
 }
-private class BridgeFailure(val code: String, message: String) : IllegalStateException(message)
+internal class BridgeFailure(val code: String, message: String) : IllegalStateException(message)
 internal fun FeatureAccess.toWire(): Map<String, Any?> = mapOf(
   "featureId" to featureId,
   "allowed" to allowed,
@@ -400,6 +444,15 @@ private fun validatePersistedState(value: Any?, depth: Int = 0) {
     is Map<*, *> -> value.values.forEach { validatePersistedState(it, depth + 1) }
     else -> throw BridgeFailure("invalidArgument", "Unsupported JSON value in persistedState")
   }
+}
+internal fun WebFunnelException.toWire(): Map<String, Any?> = buildMap {
+  put("isWebFunnelError", true)
+  put("code", code)
+  put("message", message)
+  put("isRetryable", isRetryable)
+  statusCode?.let { put("statusCode", it) }
+  manageUrl?.let { put("manageUrl", it) }
+  retryAfterMillis?.let { put("retryAfterMs", it) }
 }
 internal fun WebClaimRedemptionResult.toWire(): Map<String, Any?> = mapOf(
   "status" to status,
