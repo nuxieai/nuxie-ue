@@ -37,6 +37,7 @@ out.mkdir(parents=True, exist_ok=True)
     'args': args,
     'NUX_RUNTIME_USE_LOCAL': os.environ.get('NUX_RUNTIME_USE_LOCAL'),
     'NUX_MACHINE_USE_LOCAL': os.environ.get('NUX_MACHINE_USE_LOCAL'),
+    '_NUXIE_POOL_NESTED': os.environ.get('_NUXIE_POOL_NESTED'),
 }))
 ''')
         (self.upstream / 'SDK.txt').write_text('original SDK source\n')
@@ -166,7 +167,18 @@ out.mkdir(parents=True, exist_ok=True)
         invocation = json.loads((self.root / '.native/artifacts/android/invocation.json').read_text())
         self.assertEqual(invocation['NUX_RUNTIME_USE_LOCAL'], '0')
         self.assertEqual(invocation['NUX_MACHINE_USE_LOCAL'], '0')
+        self.assertEqual(invocation['_NUXIE_POOL_NESTED'], '1')
         self.assertFalse((self.root / '.native/android/scripts/bazel/__pycache__').exists())
+
+    def test_local_execution_prevents_nested_pool_redispatch_in_pinned_producer(self):
+        output = self.root / '.native/artifacts/android/invocation.json'
+        for variable, value in (('NUXIE_EXECUTION', 'local'), ('NUXIE_HOMELAB', '0')):
+            with self.subTest(variable=variable):
+                output.unlink(missing_ok=True)
+                with patch.dict(os.environ, {variable: value}):
+                    prepare(self.root, ['android'])
+                invocation = json.loads(output.read_text())
+                self.assertEqual(invocation['_NUXIE_POOL_NESTED'], '1')
 
     def test_symlinked_native_paths_refuse_without_running_producer(self):
         outside = Path(self.temporary.name) / 'outside'
