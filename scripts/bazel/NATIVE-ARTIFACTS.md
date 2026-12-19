@@ -33,10 +33,10 @@ and requires an inventoried iOS license. Unrelated files beside selected
 products are excluded. The repository watches the prepared tree so replacing a
 product causes verification again.
 
-The iOS repository exports `:sdk` as static `Nuxie`, `Nux`, and (when linked for
-that platform/architecture) `NuxMachine` Swift imports backed by the pinned
-`Nux.xcframework` (`NuxC`) and `NuxMachine.xcframework` (`NuxMachineC`) static
-XCFrameworks. Its Swift `data` carries `Nuxie_Nuxie.bundle`.
+The iOS repository exports `:sdk` as static `Nuxie`, `Nux`, and (on iOS)
+`NuxMachine` Swift imports backed by the unified pinned `Nux.xcframework`
+(`NuxC` + `NuxMachineC`) static XCFramework. Its Swift `data` carries
+`Nuxie_Nuxie.bundle`.
 `:framework` imports the produced dynamic SDK framework with its compile-only
 runtime/machine Swift and C imports; `:resources` exposes the bundle. Selection follows
 the Bazel Apple platform/CPU and compilation mode (`opt` selects Release,
@@ -48,9 +48,9 @@ macOS dynamic framework consumption still needs qualification; static macOS
 imports follow the same architecture selection.
 
 The Android repository exports `:sdk` through `aar_import`, preserving the
-native libraries (`libnux_capi.so`, `libnux_machine_capi.so`, and
-`libnuxie_runtime_android.so`) and resources in the producer AAR, and verifying
-published `runtime` and optional `machine` checksum provenance. Every compile/runtime POM
+native libraries (`libnux_capi.so` and `libnuxie_runtime_android.so`) and
+resources in the producer AAR, and verifying published `runtime` checksum
+provenance. Every compile/runtime POM
 coordinate must map to a configured dependency label. Those labels may reflect
 the consumer's locked Maven conflict resolution (for example, SQLite can select
 Kotlin 2.1.20 while the published POM requests 2.0.21). `:maven` exposes the
