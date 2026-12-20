@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- Pin native SDKs to `nuxie-ios` `0.13.0` (`0617d83b8e8e8c7eac2095e1a2da0c2b13d4db2a`) and `nuxie-android` `0.13.0` (`da04c2d15ba0881372da40c0200cc5176ecd219a`), bundling embedded Nux `0.16.0` (`PRMP` v35) with Core Haptics / Android vibrator playback, expanded permission/health/auth/system adapters, and unified `Nux.xcframework` (`NuxC` + `NuxMachineC`) native artifact packaging.
+- **Breaking standalone bundle format change (`PRMP` v30 → v35):** Embedded native runtimes now enforce a `PRMP` v35 floor. Rebuild standalone `.nux` bundles with a PRMP v35-compatible `nux` compiler (`0.16.0+`), re-sign signed bundles, and bump the bundle `version` when anti-rollback protection is enabled.
+- Link `CoreHaptics` in `Source/Nuxie/Nuxie.Build.cs` for iOS builds.
+- Add WebFunnel claim URL/token redemption, failure event delivery, and web surface session lifecycle hardening across Unreal C++, Blueprint, Swift, and Kotlin bridges.
+
 ## [0.12.0]
 
 - Adopt unified `NATIVE-PINS.json` v2 schema (`schemaVersion: 2`, `wrapper: "ue"`, `host.unreal: "5.8"`) aligned with `nuxie-ios` `0.12.0` (`d1899937186b4b0d58c6814440e7bcc92d863854`) and `nuxie-android` `0.12.0` (`7365977f6d060f74150edada867d5fd14ce03025`).

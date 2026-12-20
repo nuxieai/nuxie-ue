@@ -20,7 +20,7 @@ The target engine is **UE 5.8**, locally qualified on **5.8.2** with iOS and And
 
 ### Install the plugin
 
-Download [`nuxie-ue-0.12.0.zip`](https://github.com/nuxieai/nuxie-ue/releases/download/v0.12.0/nuxie-ue-0.12.0.zip) and place the prepared plugin in your project's `Plugins/Nuxie` directory:
+Download [`nuxie-ue-0.13.0.zip`](https://github.com/nuxieai/nuxie-ue/releases/download/v0.13.0/nuxie-ue-0.13.0.zip) and place the prepared plugin in your project's `Plugins/Nuxie` directory:
 
 ```text
 MyGame/

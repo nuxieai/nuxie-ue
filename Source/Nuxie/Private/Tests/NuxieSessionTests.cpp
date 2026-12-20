@@ -25,7 +25,7 @@ struct FNativeFixture {
     auto V = NuxieWire::Object(Json); const FString Id = V->GetStringField(TEXT("requestId")); const FString Method = V->GetStringField(TEXT("method")); auto Args = V->GetObjectField(TEXT("arguments"));
     if (Method == TEXT("configure")) {
       ++Configures; Session = NuxieWire::Object(Args->GetStringField(TEXT("configuration")))->GetStringField(TEXT("session"));
-      auto R = Object(); R->SetNumberField(TEXT("contract"), 1); R->SetStringField(TEXT("session"), Session); R->SetStringField(TEXT("nativeVersion"), TEXT("0.12.0")); R->SetObjectField(TEXT("identity"), Identity()); R->SetObjectField(TEXT("snapshot"), Snapshot()); Reply(Id, R);
+      auto R = Object(); R->SetNumberField(TEXT("contract"), 1); R->SetStringField(TEXT("session"), Session); R->SetStringField(TEXT("nativeVersion"), TEXT("0.13.0")); R->SetObjectField(TEXT("identity"), Identity()); R->SetObjectField(TEXT("snapshot"), Snapshot()); Reply(Id, R);
     } else if (Method == TEXT("identify") || Method == TEXT("reset")) {
       ++Generation; Customer = Method == TEXT("identify") ? Args->GetStringField(TEXT("customerId")) : TEXT("rotated");
       auto R = Object(); R->SetObjectField(TEXT("identity"), Identity()); R->SetObjectField(TEXT("snapshot"), Snapshot()); Reply(Id, R);
@@ -73,8 +73,8 @@ public:
     } else if (Phase == 1 && SetupReplies == 2 && bOtherRejected) {
       Test->TestEqual(TEXT("equivalent setup calls share native setup"), Fixture->Configures, 1);
       const FNuxieDiagnostics Diag = A->Diagnose();
-      Test->TestEqual(TEXT("diagnose reports wrapper version 0.12.0"), Diag.WrapperVersion, FString(TEXT("0.12.0")));
-      Test->TestEqual(TEXT("diagnose captures native version"), Diag.NativeVersion, FString(TEXT("0.12.0")));
+      Test->TestEqual(TEXT("diagnose reports wrapper version 0.13.0"), Diag.WrapperVersion, FString(TEXT("0.13.0")));
+      Test->TestEqual(TEXT("diagnose captures native version"), Diag.NativeVersion, FString(TEXT("0.13.0")));
       Test->TestTrue(TEXT("diagnose reports native available and bridge compatible"), Diag.bNativeAvailable && Diag.bBridgeCompatible);
       Test->TestTrue(TEXT("diagnose reports configured"), Diag.bConfigured && Diag.Status == ENuxieStatusKind::Ready);
       Test->TestEqual(TEXT("diagnose bridge contract version"), Diag.BridgeContractVersion, 1);
@@ -450,7 +450,7 @@ bool FNuxieDiagnoseDesktopTest::RunTest(const FString&) {
   auto* Client = Instance->GetSubsystem<UNuxieSubsystem>();
   TestNotNull(TEXT("cloud subsystem present"), Client);
   const FNuxieDiagnostics Diag = Client->Diagnose();
-  TestEqual(TEXT("wrapper version matches 0.12.0"), Diag.WrapperVersion, FString(TEXT("0.12.0")));
+  TestEqual(TEXT("wrapper version matches 0.13.0"), Diag.WrapperVersion, FString(TEXT("0.13.0")));
   TestEqual(TEXT("expected contract version is 1"), Diag.ExpectedBridgeContractVersion, 1);
   TestFalse(TEXT("desktop editor reports native bridge unavailable"), Diag.bNativeAvailable);
   TestFalse(TEXT("desktop editor reports bridge incompatible"), Diag.bBridgeCompatible);

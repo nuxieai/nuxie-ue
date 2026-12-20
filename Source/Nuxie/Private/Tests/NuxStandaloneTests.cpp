@@ -175,7 +175,7 @@ public:
     if (Phase == 2 && bPresented && Handle.IsValid())
     {
       const FNuxieDiagnostics StandaloneDiag = Nux->Diagnose();
-      Test->TestEqual(TEXT("standalone diagnose wrapper version"), StandaloneDiag.WrapperVersion, FString(TEXT("0.12.0")));
+      Test->TestEqual(TEXT("standalone diagnose wrapper version"), StandaloneDiag.WrapperVersion, FString(TEXT("0.13.0")));
       Test->TestTrue(TEXT("standalone diagnose bridge compatible"), StandaloneDiag.bNativeAvailable && StandaloneDiag.bBridgeCompatible);
       Test->TestEqual(TEXT("standalone diagnose reports active session"), StandaloneDiag.ActiveStandaloneSessions, 1);
 
