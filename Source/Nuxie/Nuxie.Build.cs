@@ -59,6 +59,7 @@ public class Nuxie : ModuleRules
       PublicFrameworks.AddRange(new string[]
       {
         "CoreGraphics",
+        "CoreHaptics",
         "Foundation",
         "Metal",
         "QuartzCore",
