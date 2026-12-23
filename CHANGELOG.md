@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+
+- Pin native SDKs to `nuxie-ios` `0.14.0` (`12540acde66275422ecb6579f76e158bf3fa1143`) and `nuxie-android` `0.14.0` (`820f6f6f3c6879dcaff7d1753b6d79324a79ec87`), bundling embedded Nux `0.17.0` (`nux-apple-v0.17.0` / `nux-android-v0.17.0`, `a9f419961e97c3181dd49ce5e6e725c03d7400d9`, C-API ABI v5) with zero legacy `.riv` runtime code.
+- **Breaking standalone bundle format change (`PRMP` v35 → v36):** Embedded native runtimes now enforce a strict `PRMP` v36 floor. Rebuild standalone `.nux` bundles with a PRMP v36-compatible `nux` compiler (`0.17.0+`), re-sign signed bundles, and bump the bundle `version` when anti-rollback protection is enabled.
+- Inherit Primer root `status-bar`/`home-bar` appearance wiring and `pk_draft` staging key / W25 `PreviewSession` redemption support from the pinned native SDKs.
+
 ## 0.13.0
 
 - Pin native SDKs to `nuxie-ios` `0.13.0` (`0617d83b8e8e8c7eac2095e1a2da0c2b13d4db2a`) and `nuxie-android` `0.13.0` (`da04c2d15ba0881372da40c0200cc5176ecd219a`), bundling embedded Nux `0.16.0` (`PRMP` v35) with Core Haptics / Android vibrator playback, expanded permission/health/auth/system adapters, and unified `Nux.xcframework` (`NuxC` + `NuxMachineC`) native artifact packaging.

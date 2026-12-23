@@ -321,7 +321,7 @@ void UNuxieSubsystem::ReconcilePendingWebSession(FNuxieCompletion Completion) {
 FNuxieStatus UNuxieSubsystem::GetStatus() const { return Session ? Session->Status : FNuxieStatus(); }
 FNuxieDiagnostics UNuxieSubsystem::Diagnose() const {
   FNuxieDiagnostics Report;
-  Report.WrapperVersion = TEXT("0.13.0");
+  Report.WrapperVersion = TEXT("0.14.0");
 #if PLATFORM_IOS
   Report.Platform = TEXT("iOS");
 #elif PLATFORM_ANDROID
