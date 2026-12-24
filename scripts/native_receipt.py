@@ -14,7 +14,7 @@ def inputs(root, platform):
     paths += sorted((root / 'scripts/bazel/locks').glob('*.json'))
     paths += sorted((root / 'scripts/bazel').glob('*.patch'))
     paths += sorted((root / 'scripts/bazel').glob('*.bzl'))
-    paths += [root / 'scripts/bazel/native_prepare.py', root / 'scripts/bazel/native_artifacts.py', root / 'scripts/bazel/bridge_artifacts.py']
+    paths += [root / 'scripts/bazel/native_prepare.py', root / 'scripts/bazel/native_cache.py', root / 'scripts/bazel/native_artifacts.py', root / 'scripts/bazel/bridge_artifacts.py']
     if platform == 'ios':
         paths += [root / 'scripts/prepare-ios.py', root / 'ThirdParty/IOS/Package.swift', root / 'ThirdParty/IOS/scripts/build-framework.sh']
         paths += sorted((root / 'ThirdParty/IOS/Sources').rglob('*.swift'))
