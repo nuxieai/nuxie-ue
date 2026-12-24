@@ -231,17 +231,19 @@ class NuxieUnrealRuntime(activity: android.app.Activity, private val callback: C
   private fun handleDeepLink(session: String, url: String, options: String, promise: Promise) = run(promise, session) {
     val param = JSONObject(options).nullableString("claimQueryParameter")
     val result = withWebClaimFailureReporting(session) { Nuxie.handleDeepLink(url, param) }
-    toJsonObject(mapOf("result" to result?.toWire())).toString()
+    val claim = (result as? NuxieDeepLinkResult.WebClaim)?.result
+    toJsonObject(mapOf("result" to claim?.toWire())).toString()
   }
   private fun handleIntent(session: String, options: String, promise: Promise) = run(promise, session) {
     val activity = requireLiveActivity()
     val param = JSONObject(options).nullableString("claimQueryParameter")
     val result = withWebClaimFailureReporting(session) { Nuxie.handleIntent(activity.intent, param) }
-    toJsonObject(mapOf("result" to result?.toWire())).toString()
+    val claim = (result as? NuxieDeepLinkResult.WebClaim)?.result
+    toJsonObject(mapOf("result" to claim?.toWire())).toString()
   }
   private fun redeemWebClaimUrl(session: String, url: String, options: String, promise: Promise) = run(promise, session) {
     val param = JSONObject(options).nullableString("claimQueryParameter")
-    val result = withWebClaimFailureReporting(session) { Nuxie.handleDeepLink(url, param) }
+    val result = withWebClaimFailureReporting(session) { Nuxie.redeemWebClaim(android.net.Uri.parse(url), param) }
       ?: throw WebFunnelException(
         code = "invalid_url",
         message = "URL does not carry a valid web claim token.",

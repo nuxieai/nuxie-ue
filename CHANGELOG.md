@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0
+
+- Pin native SDKs to `nuxie-ios` `0.15.0` (`e66aa593a13edb5033c68f7c0112d588ac16ce79`) and `nuxie-android` `0.15.0` (`e8edf8b787b6bdf921ddc78054feffdd58da9a65`), retaining embedded Nux `0.17.0` (`nux-apple-v0.17.0` / `nux-android-v0.17.0`, C-API ABI v5, `PRMP` v36).
+- Inherit Host-App QR preview link support, retirement of `NuxieRuntimeMode.staging` / `pk_draft`, and Android API 23–25 dialog navigation bar scrim fixes from the pinned native SDKs.
+- Adapt iOS (`NuxieUnrealBridge.swift`) and Android (`NuxieUnrealRuntime.kt`) deep-link handlers for the native `NuxieDeepLinkResult` return type and route Android `redeemWebClaimUrl` through `Nuxie.redeemWebClaim(Uri, ...)`.
+
 ## 0.14.0
 
 - Pin native SDKs to `nuxie-ios` `0.14.0` (`12540acde66275422ecb6579f76e158bf3fa1143`) and `nuxie-android` `0.14.0` (`820f6f6f3c6879dcaff7d1753b6d79324a79ec87`), bundling embedded Nux `0.17.0` (`nux-apple-v0.17.0` / `nux-android-v0.17.0`, `a9f419961e97c3181dd49ce5e6e725c03d7400d9`, C-API ABI v5) with zero legacy `.riv` runtime code.

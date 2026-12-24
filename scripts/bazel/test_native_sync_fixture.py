@@ -97,7 +97,7 @@ class NativeSyncFixtureTests(unittest.TestCase):
             self.assertEqual(json.load(response)['accepted'], 1)
 
         with self.post('/sync-test/finish', {'apiKey': self.key, 'teardownCompleted': True,
-                                             'observation': {'nativeVersion': '0.14.0'}, 'failure': None}) as response:
+                                             'observation': {'nativeVersion': '0.15.0'}, 'failure': None}) as response:
             self.assertEqual(json.load(response)['status'], 'retained')
 
         verdicts = self.fixture.verify()

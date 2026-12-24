@@ -93,7 +93,7 @@ USTRUCT(BlueprintType)
 struct NUXIE_API FNuxieDiagnostics
 {
   GENERATED_BODY()
-  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString WrapperVersion = TEXT("0.14.0");
+  UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString WrapperVersion = TEXT("0.15.0");
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString NativeVersion;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") FString Platform;
   UPROPERTY(BlueprintReadOnly, Category="Nuxie|Diagnostics") bool bNativeAvailable = false;
