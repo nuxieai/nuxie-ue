@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- Pin native SDKs to `nuxie-ios` `0.16.0` (`2f59535ac2a631735a2bf490333f3da97afb5c7b`) and `nuxie-android` `0.16.0` (`69c6ac7827a9de7d72d0bd338c002b9dc53fd981`), bundling embedded Nux `0.18.0` (`nux-apple-v0.18.0` / `nux-android-v0.18.0`, `f8ddd659a0dbf21eb2e18356ce8a972ceed98eec`).
+- **Breaking standalone bundle format change (`PRMP` v36 → v37, wire v7 floor):** Embedded native runtimes now enforce a strict `PRMP` v37 / wire v7 floor matching `nux v0.18.0`. Rebuild standalone `.nux` bundles with a PRMP v37-compatible `nux` compiler (`0.18.0+`), re-sign signed bundles, and bump the bundle `version` when anti-rollback protection is enabled.
+- Inherit preview `Show` sync ordering and smooth live-swap fixes, native runtime support for SDK custom data (`sdk_public_read`, `GET /v1/custom-data`) and signed customer identity proofs, and iOS Scene3d/Luau audio and `NuxMachine` component/transition improvements from the pinned native SDKs.
+- CI and build improvements: reuse validated native SDK bundles across protected CI and release jobs, validate exact build variants when reusing prepared directories, and recognize Android producer locks in populated Maven outputs.
+
 ## 0.15.0
 
 - Pin native SDKs to `nuxie-ios` `0.15.0` (`e66aa593a13edb5033c68f7c0112d588ac16ce79`) and `nuxie-android` `0.15.0` (`e8edf8b787b6bdf921ddc78054feffdd58da9a65`), retaining embedded Nux `0.17.0` (`nux-apple-v0.17.0` / `nux-android-v0.17.0`, C-API ABI v5, `PRMP` v36).

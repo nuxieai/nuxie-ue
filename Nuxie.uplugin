@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 9,
-  "VersionName": "0.15.0",
+  "Version": 10,
+  "VersionName": "0.16.0",
   "FriendlyName": "Nuxie",
   "Description": "Unreal Engine bindings for Nuxie Journeys and Features.",
   "Category": "Analytics",
