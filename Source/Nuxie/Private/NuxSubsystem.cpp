@@ -1482,7 +1482,7 @@ FNuxieDiagnostics UNuxSubsystem::Diagnose() const
       return Report;
     }
   }
-  Report.WrapperVersion = TEXT("0.16.0");
+  Report.WrapperVersion = TEXT("0.17.0");
 #if PLATFORM_IOS
   Report.Platform = TEXT("iOS");
 #elif PLATFORM_ANDROID
