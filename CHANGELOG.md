@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- Pin native SDKs to `nuxie-ios` `0.17.0` (`a1f1b651e87fc5359ae095d2613b06e14ead2bc4`) and `nuxie-android` `0.17.0` (`691dc594c63e2cdbc14d55647574a49a57aea374`), advancing the embedded runtime to `nux` `0.19.0` (`nux-apple-v0.19.0` / `nux-android-v0.19.0`, `ff814b3301eff225168321ec459d9e501bcb3a19`).
+- **Breaking standalone bundle & wire format change (`PRMP` v37 → v44, wire v7 → v8 floor):** Embedded native runtimes now enforce a strict `PRMP` v44 / wire v8 floor matching `nux v0.19.0` (named slots & `has_slot`, `match` variant destructuring, resource `retry`, `append` list mutations, anchored overlays & declarative focus). Rebuild standalone `.nux` bundles with a PRMP v44-compatible `nux` compiler (`0.19.0+`), re-sign signed bundles, and bump the bundle `version` when anti-rollback protection is enabled.
+- Inherit native Wave 6B anchored overlay hit-test yielding / declarative focus & blur plumbing, native presentation settlement (`nux_machine_presentation_settled`), iOS store ownership recovery fix, and Android custom-data SQLite resilience fixes from the pinned native SDKs.
+
 ## 0.16.0
 
 - Pin native SDKs to `nuxie-ios` `0.16.0` (`2f59535ac2a631735a2bf490333f3da97afb5c7b`) and `nuxie-android` `0.16.0` (`69c6ac7827a9de7d72d0bd338c002b9dc53fd981`), bundling embedded Nux `0.18.0` (`nux-apple-v0.18.0` / `nux-android-v0.18.0`, `f8ddd659a0dbf21eb2e18356ce8a972ceed98eec`).
